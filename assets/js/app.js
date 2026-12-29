@@ -1,0 +1,1002 @@
+// assets/js/app.js - Personal Finance Mobile-First SPA
+
+const state = {
+    route: 'home',
+    history: [],
+    data: null,
+    ledgerFilter: { type: 'all', source_type: 'all', wallet_uuid: '', from_date: '', to_date: '', q: '' },
+    recFilter: 'open',
+    reportRange: {
+        from: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10),
+        to: new Date().toISOString().slice(0, 10)
+    },
+    pinEntry: '',
+    unlocked: sessionStorage.getItem('cw_unlocked') === '1',
+};
+
+const I18N = {
+    en: {
+        nav_home: 'Home', nav_ledger: 'Ledger', nav_add: 'Add', nav_receivables: 'Due In', nav_reports: 'Reports',
+        net_balance: 'Net Balance', month_income: 'Month Income', month_expense: 'Month Expense',
+        salary: 'Salary', other: 'Other', pending_in: 'Expected / Due In',
+        quick_expense: 'Expense', quick_income: 'Income', quick_due: 'Due In',
+        recent_activity: 'Recent Activity', view_all: 'View All', receive: 'Receive',
+        enter_pin: 'Enter PIN', settings: 'Settings & Sync',
+    },
+    ur: {
+        nav_home: 'ہوم', nav_ledger: 'کھاتہ', nav_add: 'اندراج', nav_receivables: 'آنے والے', nav_reports: 'رپورٹس',
+        net_balance: 'موجودہ بیلنس', month_income: 'ماہانہ آمدنی', month_expense: 'ماہانہ اخراجات',
+        salary: 'تنخواہ', other: 'دیگر', pending_in: 'آنے والے پیسے',
+        quick_expense: 'خرچ', quick_income: 'آمدنی', quick_due: 'آنے والے',
+        recent_activity: 'حالیہ لین دین', view_all: 'سب دیکھیں', receive: 'وصول کریں',
+        enter_pin: 'پن کوڈ درج کریں', settings: 'سیٹنگز اور کلاؤڈ',
+    }
+};
+
+function t(key) {
+    const lang = state.data?.settings?.language || 'en';
+    return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+}
+
+function applyLanguage() {
+    const lang = state.data?.settings?.language || 'en';
+    document.body.dir = lang === 'ur' ? 'rtl' : 'ltr';
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+        el.textContent = t(el.dataset.i18n);
+    });
+}
+
+function fmtMoney(n) {
+    const sym = state.data?.settings?.currency_symbol || 'Rs.';
+    const num = Number(n || 0);
+    return `${sym} ${num.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+}
+
+function esc(str) {
+    return String(str ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+
+function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(el._timer);
+    el._timer = setTimeout(() => el.classList.add('hidden'), 2600);
+}
+
+async function api(action, payload = null, params = {}) {
+    const qs = new URLSearchParams({ action, ...params }).toString();
+    const opts = payload
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
+        : { method: 'GET' };
+    const res = await fetch(`api.php?${qs}`, opts);
+    const json = await res.json();
+    if (!json.ok) throw new Error(json.error || 'Request failed');
+    return json;
+}
+
+async function bootstrap() {
+    try {
+        state.data = await api('bootstrap');
+        document.getElementById('top-title').textContent = state.data.settings.app_title || 'ClearWallet';
+        applyLanguage();
+        updateSyncBadge();
+
+        const pinHash = state.data.settings.pin_hash || '';
+        document.getElementById('top-lock-btn').classList.toggle('hidden', !pinHash);
+        if (pinHash && !state.unlocked) {
+            document.getElementById('pin-lock-screen').classList.remove('hidden');
+        } else {
+            state.unlocked = true;
+        }
+        render();
+    } catch (e) {
+        showToast('Error: ' + e.message);
+    } finally {
+        const splash = document.getElementById('splash-loader');
+        splash.classList.add('fade-out');
+        setTimeout(() => splash.classList.add('hidden'), 320);
+    }
+}
+
+function updateSyncBadge() {
+    const pending = state.data?.summary?.pending_sync || 0;
+    const pill = document.getElementById('top-sync-btn');
+    const txt = document.getElementById('sync-badge-text');
+    if (pending > 0) {
+        pill.classList.add('has-pending');
+        txt.textContent = `Sync (${pending})`;
+    } else {
+        pill.classList.remove('has-pending');
+        txt.textContent = 'Sync';
+    }
+}
+
+/* PIN Lock */
+function pinKey(k) {
+    if (state.pinEntry.length >= 4) return;
+    state.pinEntry += k;
+    updatePinDots();
+    if (state.pinEntry.length === 4) {
+        const expected = state.data?.settings?.pin_hash || '';
+        if (state.pinEntry === expected) {
+            state.unlocked = true;
+            sessionStorage.setItem('cw_unlocked', '1');
+            document.getElementById('pin-lock-screen').classList.add('hidden');
+            state.pinEntry = '';
+        } else {
+            showToast('Incorrect PIN');
+            state.pinEntry = '';
+            const dots = document.getElementById('pin-dots');
+            dots.classList.remove('shake');
+            void dots.offsetWidth;
+            dots.classList.add('shake');
+        }
+        updatePinDots();
+    }
+}
+function lockAppNow() {
+    state.unlocked = false;
+    state.pinEntry = '';
+    sessionStorage.removeItem('cw_unlocked');
+    updatePinDots();
+    document.getElementById('pin-lock-screen').classList.remove('hidden');
+}
+
+function pinClear() { state.pinEntry = ''; updatePinDots(); }
+function pinBack() { state.pinEntry = state.pinEntry.slice(0, -1); updatePinDots(); }
+function updatePinDots() {
+    document.querySelectorAll('#pin-dots .pin-dot').forEach((d, i) => {
+        d.classList.toggle('filled', i < state.pinEntry.length);
+    });
+}
+
+/* Routing */
+function setRoute(tab, pushHistory = true) {
+    if (pushHistory && state.route !== tab) state.history.push(state.route);
+    state.route = tab;
+
+    const isSub = tab === 'settings';
+    document.getElementById('top-back-btn').classList.toggle('hidden', !isSub);
+    document.getElementById('top-home-badge').classList.toggle('hidden', isSub);
+    document.getElementById('top-title').textContent = isSub
+        ? t('settings')
+        : (state.data?.settings?.app_title || 'ClearWallet');
+
+    document.querySelectorAll('#bottom-nav .nav-item[data-tab]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === tab);
+    });
+    render();
+}
+
+function goBack() {
+    const prev = state.history.pop() || 'home';
+    setRoute(prev, false);
+}
+
+function render() {
+    if (!state.data) return;
+    const view = document.getElementById('app-view');
+    view.classList.remove('view-enter');
+    void view.offsetWidth;
+    view.classList.add('view-enter');
+    if (state.route === 'home') renderHome();
+    else if (state.route === 'ledger') renderLedger();
+    else if (state.route === 'receivables') renderReceivables();
+    else if (state.route === 'reports') renderReports();
+    else if (state.route === 'settings') renderSettings();
+}
+
+/* 1. HOME */
+function renderHome() {
+    const s = state.data.summary;
+    const wallets = state.data.wallets || [];
+    const pendingRecs = (state.data.receivables || []).filter(r => r.status !== 'settled').slice(0, 3);
+    const recent = (state.data.recent_transactions || []).slice(0, 8);
+
+    const view = document.getElementById('app-view');
+    view.innerHTML = `
+        <div class="hero-card">
+            <div class="hero-label">${t('net_balance')}</div>
+            <div class="hero-amount">${fmtMoney(s.net_balance)}</div>
+            <div class="hero-chips">
+                <div class="hero-chip">
+                    <span>${t('month_income')}</span>
+                    <strong>${fmtMoney(s.month_income)}</strong>
+                    <span style="font-size:10px;opacity:.85;margin-top:2px;">${t('salary')}: ${fmtMoney(s.month_salary)} · ${t('other')}: ${fmtMoney(s.month_other_income)}</span>
+                </div>
+                <div class="hero-chip">
+                    <span>${t('month_expense')}</span>
+                    <strong>${fmtMoney(s.month_expense)}</strong>
+                    <span style="font-size:10px;opacity:.85;margin-top:2px;">${t('pending_in')}: ${fmtMoney(s.pending_receivables)}</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="section-head" style="margin-top:12px;">
+            <h3>Accounts / Wallets</h3>
+            <div>
+                <button class="link-btn" onclick="openTransferModal()" style="margin-right:10px;">Transfer</button>
+                <button class="link-btn" onclick="openMasterModal('wallet')">+ Add</button>
+            </div>
+        </div>
+        <div class="wallet-strip" style="padding-top:0;">
+            ${wallets.map(w => `
+                <div class="wallet-card" onclick="openWalletDetail('${w.uuid}')">
+                    <div class="w-name">${esc(w.name)}</div>
+                    <div class="w-bal">${fmtMoney(w.balance)}</div>
+                </div>
+            `).join('')}
+        </div>
+
+        <div class="quick-actions">
+            <div class="qa-tile" onclick="openQuickAddModal('expense')">
+                <div class="qa-icon" style="background:var(--maroon-soft);color:var(--red);">−</div>
+                ${t('quick_expense')}
+            </div>
+            <div class="qa-tile" onclick="openQuickAddModal('income')">
+                <div class="qa-icon" style="background:var(--green-soft);color:var(--green-primary);">+</div>
+                ${t('quick_income')}
+            </div>
+            <div class="qa-tile" onclick="openQuickAddModal('receivable')">
+                <div class="qa-icon" style="background:var(--gold-soft);color:#92400E;">₨</div>
+                ${t('quick_due')}
+            </div>
+        </div>
+
+        ${pendingRecs.length ? `
+            <div class="section-head">
+                <h3>${t('pending_in')} (${fmtMoney(s.pending_receivables)})</h3>
+                <button class="link-btn" onclick="setRoute('receivables')">${t('view_all')}</button>
+            </div>
+            <div class="list-stack">
+                ${pendingRecs.map(r => `
+                    <div class="list-card" onclick="openReceivePaymentModal('${r.uuid}')">
+                        <div class="lc-main">
+                            <div class="lc-title">${esc(r.payer_name)}</div>
+                            <div class="lc-sub">${r.due_date ? 'Due: ' + esc(r.due_date) : 'No due date'} · Paid ${fmtMoney(r.received_amount)} / ${fmtMoney(r.expected_amount)}</div>
+                        </div>
+                        <div class="lc-right">
+                            <div class="amt-green">${fmtMoney(r.remaining_amount)}</div>
+                            <span class="badge badge-${r.status}">${t('receive')}</span>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        ` : ''}
+
+        <div class="section-head">
+            <h3>${t('recent_activity')}</h3>
+            <button class="link-btn" onclick="setRoute('ledger')">${t('view_all')}</button>
+        </div>
+        <div class="list-stack">
+            ${recent.length ? recent.map(renderTxRow).join('') : '<div class="list-card"><div class="lc-sub">No transactions yet. Tap + to add your first entry.</div></div>'}
+        </div>
+    `;
+}
+
+function renderTxRow(tx) {
+    const isInc = tx.tx_type === 'income';
+    const label = isInc ? (tx.source_name || 'Income') : (tx.category_name || 'Expense');
+    const subParts = [tx.tx_date, tx.wallet_name, tx.notes].filter(Boolean);
+    return `
+        <div class="list-card" onclick='openEditTxModal(${JSON.stringify(tx).replace(/'/g, "&#39;")})'>
+            <div class="lc-main">
+                <div class="lc-title">${esc(label)} ${isInc && tx.source_type === 'salary' ? '<span class="badge badge-salary">Salary</span>' : ''}</div>
+                <div class="lc-sub">${esc(subParts.join(' · '))}</div>
+            </div>
+            <div class="lc-right">
+                <div class="${isInc ? 'amt-green' : 'amt-red'}">${isInc ? '+' : '−'} ${fmtMoney(tx.amount)}</div>
+            </div>
+        </div>
+    `;
+}
+
+/* 2. LEDGER */
+async function renderLedger() {
+    const f = state.ledgerFilter;
+    const view = document.getElementById('app-view');
+    view.innerHTML = `
+        <div class="pill-row">
+            <button class="cat-pill ${f.type === 'all' && f.source_type === 'all' ? 'active' : ''}" onclick="setLedgerFilter('all','all')">All</button>
+            <button class="cat-pill ${f.type === 'income' && f.source_type === 'all' ? 'active' : ''}" onclick="setLedgerFilter('income','all')">Income</button>
+            <button class="cat-pill ${f.type === 'expense' ? 'active' : ''}" onclick="setLedgerFilter('expense','all')">Expense</button>
+            <button class="cat-pill ${f.source_type === 'salary' ? 'active' : ''}" onclick="setLedgerFilter('income','salary')">Salary</button>
+            <button class="cat-pill ${f.source_type === 'other' ? 'active' : ''}" onclick="setLedgerFilter('income','other')">Other Income</button>
+        </div>
+        <div class="btn-row-2" style="margin-bottom:10px;">
+            <input type="date" class="form-control" value="${esc(f.from_date)}" onchange="state.ledgerFilter.from_date=this.value;renderLedger()">
+            <input type="date" class="form-control" value="${esc(f.to_date)}" onchange="state.ledgerFilter.to_date=this.value;renderLedger()">
+        </div>
+        <div class="btn-row-2" style="margin-bottom:10px;">
+            <select class="form-control" onchange="state.ledgerFilter.wallet_uuid=this.value;renderLedger()">
+                <option value="">All Accounts</option>
+                ${(state.data.wallets || []).map(w => `<option value="${w.uuid}" ${f.wallet_uuid === w.uuid ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}
+            </select>
+            <input type="search" class="form-control" placeholder="Search notes..." value="${esc(f.q)}" onkeydown="if(event.key==='Enter'){state.ledgerFilter.q=this.value;renderLedger()}" onblur="if(this.value!==state.ledgerFilter.q){state.ledgerFilter.q=this.value;renderLedger()}">
+        </div>
+        <div id="ledger-list" class="list-stack"><div class="list-card"><div class="lc-sub">Loading ledger...</div></div></div>
+    `;
+
+    try {
+        const res = await api('list_ledger', null, f);
+        const rows = res.transactions || [];
+        let totIn = 0, totOut = 0;
+        rows.forEach(r => { if (r.tx_type === 'income') totIn += Number(r.amount); else totOut += Number(r.amount); });
+        const summaryHtml = `
+            <div class="list-card" style="background:var(--green-soft);border-color:transparent;">
+                <div class="lc-sub" style="color:var(--green-dark);font-weight:700;">${rows.length} entries</div>
+                <div style="font-size:13px;font-weight:800;color:var(--green-dark);">+${fmtMoney(totIn)} &nbsp;|&nbsp; −${fmtMoney(totOut)}</div>
+            </div>
+        `;
+        document.getElementById('ledger-list').innerHTML = summaryHtml + (rows.length ? rows.map(renderTxRow).join('') : '<div class="list-card"><div class="lc-sub">No matching entries.</div></div>');
+    } catch (e) {
+        showToast(e.message);
+    }
+}
+
+function setLedgerFilter(type, sourceType) {
+    state.ledgerFilter.type = type;
+    state.ledgerFilter.source_type = sourceType;
+    renderLedger();
+}
+
+/* 3. RECEIVABLES */
+function renderReceivables() {
+    const all = state.data.receivables || [];
+    const filtered = all.filter(r => {
+        if (state.recFilter === 'open') return r.status !== 'settled';
+        if (state.recFilter === 'settled') return r.status === 'settled';
+        return true;
+    });
+
+    document.getElementById('app-view').innerHTML = `
+        <div class="pill-row">
+            <button class="cat-pill ${state.recFilter === 'open' ? 'active' : ''}" onclick="state.recFilter='open';renderReceivables()">Pending / Partial</button>
+            <button class="cat-pill ${state.recFilter === 'settled' ? 'active' : ''}" onclick="state.recFilter='settled';renderReceivables()">Settled</button>
+            <button class="cat-pill ${state.recFilter === 'all' ? 'active' : ''}" onclick="state.recFilter='all';renderReceivables()">All</button>
+        </div>
+        <button class="btn btn-primary btn-lg" style="margin-bottom:12px;" onclick="openQuickAddModal('receivable')">+ Add Expected Income / Receivable</button>
+        <div class="list-stack">
+            ${filtered.length ? filtered.map(r => {
+                const pct = r.expected_amount > 0 ? Math.min(100, Math.round((r.received_amount / r.expected_amount) * 100)) : 0;
+                return `
+                    <div class="list-card" style="flex-direction:column;align-items:stretch;" onclick="openReceivableDetail('${r.uuid}')">
+                        <div style="display:flex;justify-content:space-between;align-items:center;">
+                            <div>
+                                <div class="lc-title">${esc(r.payer_name)}</div>
+                                <div class="lc-sub">${esc(r.source_name || 'Income')} ${r.due_date ? '· Due ' + esc(r.due_date) : ''}</div>
+                            </div>
+                            <span class="badge badge-${r.status}">${esc(r.status.toUpperCase())}</span>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-top:6px;">
+                            <span>Received: <strong>${fmtMoney(r.received_amount)}</strong> / ${fmtMoney(r.expected_amount)}</span>
+                            <span style="color:var(--green-primary);font-weight:800;">Remaining: ${fmtMoney(r.remaining_amount)}</span>
+                        </div>
+                        <div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>
+                    </div>
+                `;
+            }).join('') : '<div class="list-card"><div class="lc-sub">No receivables in this view.</div></div>'}
+        </div>
+    `;
+}
+
+/* 4. REPORTS */
+async function renderReports() {
+    const r = state.reportRange;
+    const view = document.getElementById('app-view');
+    view.innerHTML = `
+        <div class="btn-row-2" style="margin-bottom:10px;">
+            <input type="date" class="form-control" value="${esc(r.from)}" onchange="state.reportRange.from=this.value;renderReports()">
+            <input type="date" class="form-control" value="${esc(r.to)}" onchange="state.reportRange.to=this.value;renderReports()">
+        </div>
+        <div id="reports-content"><div class="list-card"><div class="lc-sub">Loading report...</div></div></div>
+    `;
+
+    try {
+        const rep = await api('get_reports', null, { from_date: r.from, to_date: r.to });
+        const incTotal = rep.income_by_source.reduce((a, b) => a + Number(b.total), 0);
+        const expTotal = rep.expense_by_category.reduce((a, b) => a + Number(b.total), 0);
+        const salaryTotal = rep.income_by_source.filter(x => x.source_type === 'salary').reduce((a, b) => a + Number(b.total), 0);
+        const otherTotal = incTotal - salaryTotal;
+
+        document.getElementById('reports-content').innerHTML = `
+            <div class="hero-card" style="margin-bottom:14px;">
+                <div class="hero-label">Period Summary (${esc(rep.from_date)} to ${esc(rep.to_date)})</div>
+                <div class="hero-amount">${fmtMoney(incTotal - expTotal)}</div>
+                <div class="hero-chips">
+                    <div class="hero-chip"><span>Total Income</span><strong>${fmtMoney(incTotal)}</strong></div>
+                    <div class="hero-chip"><span>Total Expense</span><strong>${fmtMoney(expTotal)}</strong></div>
+                </div>
+            </div>
+
+            <div class="section-head"><h3>Income by Source (Salary vs Other)</h3></div>
+            <div class="list-card" style="margin-bottom:8px;">
+                <div class="lc-main"><div class="lc-title">Salary: ${fmtMoney(salaryTotal)}</div></div>
+                <div class="lc-right"><div class="lc-title">Other: ${fmtMoney(otherTotal)}</div></div>
+            </div>
+            <div class="list-stack">
+                ${rep.income_by_source.map(s => {
+                    const pct = incTotal > 0 ? Math.round((Number(s.total) / incTotal) * 100) : 0;
+                    return `
+                        <div class="list-card" style="flex-direction:column;align-items:stretch;">
+                            <div style="display:flex;justify-content:space-between;">
+                                <strong>${esc(s.name)} <span class="badge badge-${s.source_type}">${esc(s.source_type)}</span></strong>
+                                <span class="amt-green">${fmtMoney(s.total)} (${pct}%)</span>
+                            </div>
+                            <div class="prog-track"><div class="prog-fill" style="width:${pct}%;background:${esc(s.color)}"></div></div>
+                        </div>
+                    `;
+                }).join('') || '<div class="list-card"><div class="lc-sub">No income in this period.</div></div>'}
+            </div>
+
+            <div class="section-head"><h3>Expenses by Category</h3></div>
+            <div class="list-stack">
+                ${rep.expense_by_category.map(c => {
+                    const pct = expTotal > 0 ? Math.round((Number(c.total) / expTotal) * 100) : 0;
+                    return `
+                        <div class="list-card" style="flex-direction:column;align-items:stretch;">
+                            <div style="display:flex;justify-content:space-between;">
+                                <strong>${esc(c.name)} (${c.tx_count})</strong>
+                                <span class="amt-red">${fmtMoney(c.total)} (${pct}%)</span>
+                            </div>
+                            <div class="prog-track"><div class="prog-fill" style="width:${pct}%;background:${esc(c.color)}"></div></div>
+                        </div>
+                    `;
+                }).join('') || '<div class="list-card"><div class="lc-sub">No expenses in this period.</div></div>'}
+            </div>
+
+            <div class="section-head"><h3>Receivables Overview</h3></div>
+            <div class="list-card">
+                <div class="lc-main">
+                    <div class="lc-title">Expected: ${fmtMoney(rep.receivables_summary.expected)}</div>
+                    <div class="lc-sub">Received: ${fmtMoney(rep.receivables_summary.received)}</div>
+                </div>
+                <div class="lc-right"><div class="amt-green">Due: ${fmtMoney(rep.receivables_summary.remaining)}</div></div>
+            </div>
+
+            <div class="btn-row-2" style="margin-top:16px;">
+                <button class="btn btn-primary" onclick='printReport(${JSON.stringify(rep).replace(/'/g, "&#39;")})'>Print Report</button>
+                <button class="btn btn-soft" onclick="exportCsv()">Export CSV</button>
+            </div>
+        `;
+    } catch (e) {
+        showToast(e.message);
+    }
+}
+
+/* 5. SETTINGS & CLOUD SYNC */
+function renderSettings() {
+    const st = state.data.settings;
+    document.getElementById('app-view').innerHTML = `
+        <div class="list-card" style="flex-direction:column;align-items:stretch;margin-bottom:12px;">
+            <h3 style="margin:0 0 8px;">Cloud Sync (Local + Cloud)</h3>
+            <div class="lc-sub" style="margin-bottom:10px;">Last synced: ${esc(st.last_synced_at || 'Never')} · Pending: ${state.data.summary.pending_sync}</div>
+            <div class="form-group">
+                <label class="form-label">Cloud Server Base URL (e.g. https://yourdomain.com/finance)</label>
+                <input id="set-sync-url" class="form-control ltr-input" value="${esc(st.cloud_sync_url || '')}" placeholder="https://example.com/finance">
+            </div>
+            <div class="form-group">
+                <label class="form-label">Cloud Sync Token</label>
+                <input id="set-sync-token" type="password" class="form-control ltr-input" value="${esc(st.cloud_sync_token || '')}">
+            </div>
+            <div class="btn-row-2">
+                <button class="btn btn-primary" onclick="saveCloudSettings()">Save Sync</button>
+                <button class="btn btn-gold" onclick="syncWithCloud()">Sync Now</button>
+            </div>
+        </div>
+
+        <div class="list-card" style="flex-direction:column;align-items:stretch;margin-bottom:12px;">
+            <h3 style="margin:0 0 10px;">Preferences &amp; Security</h3>
+            <div class="form-group">
+                <label class="form-label">App Title</label>
+                <input id="set-title" class="form-control" value="${esc(st.app_title || 'ClearWallet')}">
+            </div>
+            <div class="btn-row-2">
+                <div class="form-group">
+                    <label class="form-label">Currency</label>
+                    <input id="set-currency" class="form-control" value="${esc(st.currency_symbol || 'Rs.')}">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Language</label>
+                    <select id="set-lang" class="form-control">
+                        <option value="en" ${st.language === 'en' ? 'selected' : ''}>English</option>
+                        <option value="ur" ${st.language === 'ur' ? 'selected' : ''}>اردو (Urdu)</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="form-label">4-Digit PIN Lock (leave blank to disable)</label>
+                <input id="set-pin" type="password" maxlength="4" inputmode="numeric" class="form-control ltr-input" value="${esc(st.pin_hash || '')}">
+            </div>
+            <button class="btn btn-primary btn-lg" onclick="saveGeneralSettings()">Save Preferences</button>
+            ${st.pin_hash ? `<button class="btn btn-outline btn-lg" style="margin-top:8px;" onclick="lockAppNow()">Lock App Now</button>` : ''}
+        </div>
+
+        <div class="list-card" style="flex-direction:column;align-items:stretch;margin-bottom:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <h3 style="margin:0;">Accounts / Wallets</h3>
+                <div>
+                    <button class="link-btn" onclick="openTransferModal()" style="margin-right:10px;">Transfer</button>
+                    <button class="link-btn" onclick="openMasterModal('wallet')">+ Add</button>
+                </div>
+            </div>
+            <div class="list-stack">
+                ${(state.data.wallets || []).map(w => `
+                    <div class="list-card" onclick="openWalletDetail('${w.uuid}')">
+                        <div class="lc-main">
+                            <div class="lc-title">${esc(w.name)}</div>
+                            <div class="lc-sub">${esc(w.wallet_type)} · Opening: ${fmtMoney(w.opening_balance)}</div>
+                        </div>
+                        <div class="lc-right"><div class="amt-green">${fmtMoney(w.balance)}</div></div>
+                    </div>
+                `).join('')}
+            </div>
+        </div>
+
+        <div class="list-card" style="flex-direction:column;align-items:stretch;margin-bottom:12px;">
+            <h3 style="margin:0 0 10px;">Manage Lists &amp; Backup</h3>
+            <div class="btn-row-2" style="margin-bottom:8px;">
+                <button class="btn btn-soft" onclick="openMasterModal('source')">+ Income Source</button>
+                <button class="btn btn-soft" onclick="openMasterModal('category')">+ Expense Category</button>
+            </div>
+            <div class="btn-row-2">
+                <button class="btn btn-outline" onclick="openMasterModal('wallet')">+ Account / Wallet</button>
+                <button class="btn btn-outline" onclick="downloadJsonBackup()">JSON Backup</button>
+            </div>
+        </div>
+    `;
+}
+
+/* MODALS */
+function openModal(title, html) {
+    document.getElementById('modal-title').textContent = title;
+    document.getElementById('modal-body').innerHTML = html;
+    document.getElementById('modal-overlay').classList.remove('hidden');
+}
+function closeModal() {
+    document.getElementById('modal-overlay').classList.add('hidden');
+}
+
+function openQuickAddModal(mode = 'expense') {
+    const wallets = state.data.wallets || [];
+    const sources = state.data.income_sources || [];
+    const cats = state.data.expense_categories || [];
+    const today = new Date().toISOString().slice(0, 10);
+
+    const tabsHtml = `
+        <div class="seg-tabs">
+            <button type="button" class="seg-tab ${mode === 'expense' ? 'active' : ''}" onclick="openQuickAddModal('expense')">Expense</button>
+            <button type="button" class="seg-tab ${mode === 'income' ? 'active' : ''}" onclick="openQuickAddModal('income')">Income</button>
+            <button type="button" class="seg-tab ${mode === 'receivable' ? 'active' : ''}" onclick="openQuickAddModal('receivable')">Due In</button>
+        </div>
+    `;
+
+    if (mode === 'receivable') {
+        openModal('Add Expected Money (Due In)', `
+            ${tabsHtml}
+            <div class="form-group"><label class="form-label">From Whom / Client / Source Name</label><input id="qa-payer" class="form-control" placeholder="e.g. Client Ali / March Bonus"></div>
+            <div class="form-group"><label class="form-label">Expected Amount</label><input id="qa-amount" type="number" step="0.01" inputmode="decimal" class="form-control amount-big" placeholder="0" autofocus></div>
+            <div class="form-group"><label class="form-label">Income Source</label>
+                <select id="qa-source" class="form-control">${sources.map(s => `<option value="${s.uuid}">${esc(s.name)} (${s.source_type})</option>`).join('')}</select>
+            </div>
+            <div class="form-group"><label class="form-label">Expected Date</label><input id="qa-date" type="date" class="form-control" value="${today}"></div>
+            <div class="form-group"><label class="form-label">Notes</label><input id="qa-notes" class="form-control" placeholder="Optional note"></div>
+            <button class="btn btn-primary btn-lg" onclick="submitQuickReceivable()">Save Expected Income</button>
+        `);
+        return;
+    }
+
+    const isInc = mode === 'income';
+    openModal(isInc ? 'Add Income' : 'Add Expense', `
+        ${tabsHtml}
+        <div class="form-group"><label class="form-label">Amount</label><input id="qa-amount" type="number" step="0.01" inputmode="decimal" class="form-control amount-big" placeholder="0" autofocus></div>
+        <div class="form-group"><label class="form-label">${isInc ? 'Income Source' : 'Expense Category'}</label>
+            <select id="qa-ref" class="form-control">
+                ${(isInc ? sources : cats).map(x => `<option value="${x.uuid}">${esc(x.name)}</option>`).join('')}
+            </select>
+        </div>
+        <div class="btn-row-2">
+            <div class="form-group"><label class="form-label">Wallet</label>
+                <select id="qa-wallet" class="form-control">${wallets.map(w => `<option value="${w.uuid}">${esc(w.name)}</option>`).join('')}</select>
+            </div>
+            <div class="form-group"><label class="form-label">Date</label><input id="qa-date" type="date" class="form-control" value="${today}"></div>
+        </div>
+        <div class="form-group"><label class="form-label">Notes</label><input id="qa-notes" class="form-control" placeholder="Optional note"></div>
+        <button class="btn ${isInc ? 'btn-primary' : 'btn-maroon'} btn-lg" onclick="submitQuickTx('${mode}')">Save ${isInc ? 'Income' : 'Expense'}</button>
+    `);
+}
+
+async function submitQuickTx(mode) {
+    try {
+        const amount = parseFloat(document.getElementById('qa-amount').value);
+        const ref = document.getElementById('qa-ref').value;
+        await api('save_transaction', {
+            tx_type: mode,
+            amount,
+            wallet_uuid: document.getElementById('qa-wallet').value,
+            source_uuid: mode === 'income' ? ref : null,
+            category_uuid: mode === 'expense' ? ref : null,
+            tx_date: document.getElementById('qa-date').value,
+            notes: document.getElementById('qa-notes').value,
+        });
+        closeModal();
+        showToast('Saved!');
+        await bootstrap();
+    } catch (e) { showToast(e.message); }
+}
+
+async function submitQuickReceivable() {
+    try {
+        await api('save_receivable', {
+            payer_name: document.getElementById('qa-payer').value,
+            expected_amount: parseFloat(document.getElementById('qa-amount').value),
+            source_uuid: document.getElementById('qa-source').value,
+            due_date: document.getElementById('qa-date').value,
+            notes: document.getElementById('qa-notes').value,
+        });
+        closeModal();
+        showToast('Receivable added!');
+        await bootstrap();
+    } catch (e) { showToast(e.message); }
+}
+
+function openEditTxModal(tx) {
+    const wallets = state.data.wallets || [];
+    const sources = state.data.income_sources || [];
+    const cats = state.data.expense_categories || [];
+    const isInc = tx.tx_type === 'income';
+    openModal('Edit Entry', `
+        <div class="form-group"><label class="form-label">Amount</label><input id="ed-amount" type="number" step="0.01" class="form-control amount-big" value="${tx.amount}"></div>
+        <div class="form-group"><label class="form-label">${isInc ? 'Source' : 'Category'}</label>
+            <select id="ed-ref" class="form-control">
+                ${(isInc ? sources : cats).map(x => `<option value="${x.uuid}" ${(isInc ? tx.source_uuid : tx.category_uuid) === x.uuid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}
+            </select>
+        </div>
+        <div class="btn-row-2">
+            <div class="form-group"><label class="form-label">Wallet</label>
+                <select id="ed-wallet" class="form-control">${wallets.map(w => `<option value="${w.uuid}" ${tx.wallet_uuid === w.uuid ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>
+            </div>
+            <div class="form-group"><label class="form-label">Date</label><input id="ed-date" type="date" class="form-control" value="${esc(tx.tx_date)}"></div>
+        </div>
+        <div class="form-group"><label class="form-label">Notes</label><input id="ed-notes" class="form-control" value="${esc(tx.notes || '')}"></div>
+        <div class="btn-row-2">
+            <button class="btn btn-primary" onclick="updateTx('${tx.uuid}','${tx.tx_type}')">Update</button>
+            <button class="btn btn-maroon" onclick="deleteTx('${tx.uuid}')">Delete</button>
+        </div>
+    `);
+}
+
+async function updateTx(uuid, txType) {
+    try {
+        const ref = document.getElementById('ed-ref').value;
+        await api('save_transaction', {
+            uuid, tx_type: txType,
+            amount: parseFloat(document.getElementById('ed-amount').value),
+            wallet_uuid: document.getElementById('ed-wallet').value,
+            source_uuid: txType === 'income' ? ref : null,
+            category_uuid: txType === 'expense' ? ref : null,
+            tx_date: document.getElementById('ed-date').value,
+            notes: document.getElementById('ed-notes').value,
+        });
+        closeModal();
+        showToast('Updated!');
+        await bootstrap();
+    } catch (e) { showToast(e.message); }
+}
+
+async function deleteTx(uuid) {
+    if (!confirm('Delete this entry?')) return;
+    try {
+        await api('delete_transaction', { uuid });
+        closeModal();
+        showToast('Deleted');
+        await bootstrap();
+    } catch (e) { showToast(e.message); }
+}
+
+function openReceivableDetail(uuid) {
+    const r = (state.data.receivables || []).find(x => x.uuid === uuid);
+    if (!r) return;
+    openModal(r.payer_name, `
+        <div class="list-card" style="margin-bottom:12px;">
+            <div class="lc-main">
+                <div class="lc-title">Expected: ${fmtMoney(r.expected_amount)}</div>
+                <div class="lc-sub">Received: ${fmtMoney(r.received_amount)} · Due: ${esc(r.due_date || 'N/A')}</div>
+            </div>
+            <div class="lc-right"><div class="amt-green">${fmtMoney(r.remaining_amount)}</div><div class="lc-sub">Remaining</div></div>
+        </div>
+        ${r.notes ? `<p style="font-size:13px;color:var(--text-muted);">${esc(r.notes)}</p>` : ''}
+        <div class="btn-row-2">
+            ${r.status !== 'settled' ? `<button class="btn btn-primary" onclick="openReceivePaymentModal('${r.uuid}')">Receive Payment</button>` : '<div></div>'}
+            <button class="btn btn-maroon" onclick="deleteReceivable('${r.uuid}')">Delete</button>
+        </div>
+    `);
+}
+
+function openReceivePaymentModal(uuid) {
+    const r = (state.data.receivables || []).find(x => x.uuid === uuid);
+    if (!r) return;
+    const wallets = state.data.wallets || [];
+    const today = new Date().toISOString().slice(0, 10);
+    openModal(`Receive from ${r.payer_name}`, `
+        <div class="lc-sub" style="margin-bottom:10px;">Remaining due: <strong>${fmtMoney(r.remaining_amount)}</strong></div>
+        <div class="form-group"><label class="form-label">Amount Received</label><input id="rp-amount" type="number" step="0.01" class="form-control amount-big" value="${r.remaining_amount}"></div>
+        <div class="btn-row-2">
+            <div class="form-group"><label class="form-label">Deposit to Wallet</label>
+                <select id="rp-wallet" class="form-control">${wallets.map(w => `<option value="${w.uuid}">${esc(w.name)}</option>`).join('')}</select>
+            </div>
+            <div class="form-group"><label class="form-label">Date</label><input id="rp-date" type="date" class="form-control" value="${today}"></div>
+        </div>
+        <div class="form-group"><label class="form-label">Note</label><input id="rp-notes" class="form-control" placeholder="Partial / full payment"></div>
+        <button class="btn btn-primary btn-lg" onclick="submitReceivePayment('${r.uuid}')">Confirm &amp; Add to Ledger</button>
+    `);
+}
+
+async function submitReceivePayment(recUuid) {
+    try {
+        await api('receive_payment', {
+            receivable_uuid: recUuid,
+            amount: parseFloat(document.getElementById('rp-amount').value),
+            wallet_uuid: document.getElementById('rp-wallet').value,
+            tx_date: document.getElementById('rp-date').value,
+            notes: document.getElementById('rp-notes').value,
+        });
+        closeModal();
+        showToast('Payment recorded in ledger!');
+        await bootstrap();
+    } catch (e) { showToast(e.message); }
+}
+
+async function deleteReceivable(uuid) {
+    if (!confirm('Delete this receivable?')) return;
+    try {
+        await api('delete_receivable', { uuid });
+        closeModal();
+        showToast('Deleted');
+        await bootstrap();
+    } catch (e) { showToast(e.message); }
+}
+
+function openWalletDetail(uuid) {
+    const w = (state.data.wallets || []).find(x => x.uuid === uuid);
+    if (!w) return;
+    openModal(w.name, `
+        <div class="list-card" style="margin-bottom:12px;">
+            <div class="lc-main">
+                <div class="lc-title">Current Balance</div>
+                <div class="lc-sub">Type: ${esc(w.wallet_type)} · Opening: ${fmtMoney(w.opening_balance)}</div>
+            </div>
+            <div class="lc-right"><div class="amt-green">${fmtMoney(w.balance)}</div></div>
+        </div>
+        <div class="btn-row-2" style="margin-bottom:10px;">
+            <button class="btn btn-primary" onclick="state.ledgerFilter.wallet_uuid='${w.uuid}';closeModal();setRoute('ledger')">View Statement</button>
+            <button class="btn btn-gold" onclick="openTransferModal('${w.uuid}')">Transfer</button>
+        </div>
+        <div class="btn-row-2">
+            <button class="btn btn-soft" onclick="openEditWalletModal('${w.uuid}')">Edit Account</button>
+            ${!Number(w.is_default) ? `<button class="btn btn-maroon" onclick="deleteWallet('${w.uuid}')">Delete</button>` : '<div></div>'}
+        </div>
+    `);
+}
+
+function openEditWalletModal(uuid) {
+    const w = (state.data.wallets || []).find(x => x.uuid === uuid);
+    if (!w) return;
+    openModal(`Edit ${w.name}`, `
+        <div class="form-group"><label class="form-label">Account Name</label><input id="ew-name" class="form-control" value="${esc(w.name)}"></div>
+        <div class="btn-row-2">
+            <div class="form-group"><label class="form-label">Type</label>
+                <select id="ew-type" class="form-control">
+                    <option value="cash" ${w.wallet_type === 'cash' ? 'selected' : ''}>Cash</option>
+                    <option value="bank" ${w.wallet_type === 'bank' ? 'selected' : ''}>Bank</option>
+                    <option value="mobile" ${w.wallet_type === 'mobile' ? 'selected' : ''}>Mobile Wallet</option>
+                </select>
+            </div>
+            <div class="form-group"><label class="form-label">Opening Balance</label><input id="ew-open" type="number" step="0.01" class="form-control" value="${w.opening_balance}"></div>
+        </div>
+        <button class="btn btn-primary btn-lg" onclick="submitEditWallet('${w.uuid}')">Update Account</button>
+    `);
+}
+
+async function submitEditWallet(uuid) {
+    try {
+        await api('save_master', {
+            kind: 'wallet', op: 'save', uuid,
+            name: document.getElementById('ew-name').value,
+            wallet_type: document.getElementById('ew-type').value,
+            opening_balance: parseFloat(document.getElementById('ew-open').value || 0),
+        });
+        closeModal();
+        showToast('Account updated');
+        await bootstrap();
+    } catch (e) { showToast(e.message); }
+}
+
+async function deleteWallet(uuid) {
+    if (!confirm('Delete this account?')) return;
+    try {
+        await api('save_master', { kind: 'wallet', op: 'delete', uuid });
+        closeModal();
+        showToast('Account deleted');
+        await bootstrap();
+    } catch (e) { showToast(e.message); }
+}
+
+function openTransferModal(fromUuid = '') {
+    const wallets = state.data.wallets || [];
+    if (wallets.length < 2) { showToast('Add at least 2 accounts to transfer'); return; }
+    const today = new Date().toISOString().slice(0, 10);
+    openModal('Transfer Between Accounts', `
+        <div class="btn-row-2">
+            <div class="form-group"><label class="form-label">From Account</label>
+                <select id="tr-from" class="form-control">${wallets.map(w => `<option value="${w.uuid}" ${w.uuid === fromUuid ? 'selected' : ''}>${esc(w.name)} (${fmtMoney(w.balance)})</option>`).join('')}</select>
+            </div>
+            <div class="form-group"><label class="form-label">To Account</label>
+                <select id="tr-to" class="form-control">${wallets.map((w, i) => `<option value="${w.uuid}" ${(!fromUuid && i === 1) || (fromUuid && w.uuid !== fromUuid && i === 0) ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>
+            </div>
+        </div>
+        <div class="form-group"><label class="form-label">Amount</label><input id="tr-amount" type="number" step="0.01" inputmode="decimal" class="form-control amount-big" placeholder="0" autofocus></div>
+        <div class="btn-row-2">
+            <div class="form-group"><label class="form-label">Date</label><input id="tr-date" type="date" class="form-control" value="${today}"></div>
+            <div class="form-group"><label class="form-label">Note</label><input id="tr-notes" class="form-control" placeholder="Optional"></div>
+        </div>
+        <button class="btn btn-primary btn-lg" onclick="submitTransfer()">Confirm Transfer</button>
+    `);
+}
+
+async function submitTransfer() {
+    try {
+        await api('transfer_wallet', {
+            from_wallet_uuid: document.getElementById('tr-from').value,
+            to_wallet_uuid: document.getElementById('tr-to').value,
+            amount: parseFloat(document.getElementById('tr-amount').value),
+            tx_date: document.getElementById('tr-date').value,
+            notes: document.getElementById('tr-notes').value,
+        });
+        closeModal();
+        showToast('Transfer complete!');
+        await bootstrap();
+    } catch (e) { showToast(e.message); }
+}
+
+function openMasterModal(kind) {
+    const label = kind === 'source' ? 'Income Source' : (kind === 'category' ? 'Expense Category' : 'Wallet');
+    openModal(`Add ${label}`, `
+        <div class="form-group"><label class="form-label">Name</label><input id="ms-name" class="form-control" placeholder="Enter name"></div>
+        ${kind === 'source' ? `
+            <div class="form-group"><label class="form-label">Type</label>
+                <select id="ms-stype" class="form-control"><option value="salary">Salary</option><option value="other">Other</option></select>
+            </div>
+        ` : ''}
+        ${kind === 'wallet' ? `
+            <div class="form-group"><label class="form-label">Opening Balance</label><input id="ms-open" type="number" step="0.01" class="form-control" value="0"></div>
+        ` : ''}
+        <button class="btn btn-primary btn-lg" onclick="submitMaster('${kind}')">Save ${label}</button>
+    `);
+}
+
+async function submitMaster(kind) {
+    try {
+        const payload = { kind, op: 'save', name: document.getElementById('ms-name').value };
+        if (kind === 'source') payload.source_type = document.getElementById('ms-stype').value;
+        if (kind === 'wallet') payload.opening_balance = parseFloat(document.getElementById('ms-open').value || 0);
+        await api('save_master', payload);
+        closeModal();
+        showToast('Added!');
+        await bootstrap();
+    } catch (e) { showToast(e.message); }
+}
+
+/* SETTINGS & SYNC */
+async function saveCloudSettings() {
+    try {
+        await api('save_settings', {
+            cloud_sync_url: document.getElementById('set-sync-url').value.trim().replace(/\/+$/, ''),
+            cloud_sync_token: document.getElementById('set-sync-token').value.trim(),
+        });
+        showToast('Cloud settings saved');
+        await bootstrap();
+    } catch (e) { showToast(e.message); }
+}
+
+async function saveGeneralSettings() {
+    try {
+        await api('save_settings', {
+            app_title: document.getElementById('set-title').value.trim(),
+            currency_symbol: document.getElementById('set-currency').value.trim() || 'Rs.',
+            language: document.getElementById('set-lang').value,
+            pin_hash: document.getElementById('set-pin').value.trim(),
+        });
+        showToast('Preferences saved');
+        await bootstrap();
+    } catch (e) { showToast(e.message); }
+}
+
+async function syncWithCloud() {
+    const baseUrl = (state.data?.settings?.cloud_sync_url || '').trim().replace(/\/+$/, '');
+    const token = state.data?.settings?.cloud_sync_token || '';
+    if (!baseUrl) {
+        showToast('Set Cloud Server URL in Settings first');
+        return;
+    }
+    const syncBtn = document.getElementById('top-sync-btn');
+    syncBtn.classList.add('syncing');
+    try {
+        showToast('Syncing with cloud...');
+        const pending = await api('sync_export_pending');
+        const pushRes = await fetch(`${baseUrl}/api.php?action=sync_push`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Sync-Token': token },
+            body: JSON.stringify({ tables: pending.tables })
+        });
+        const pushJson = await pushRes.json();
+        if (!pushJson.ok) throw new Error(pushJson.error || 'Cloud push failed');
+
+        await api('sync_mark_synced', { uuids: pushJson.accepted });
+
+        const since = state.data.settings.last_synced_at || '1970-01-01 00:00:00';
+        const pullRes = await fetch(`${baseUrl}/api.php?action=sync_pull&since=${encodeURIComponent(since)}`, {
+            headers: { 'X-Sync-Token': token }
+        });
+        const pullJson = await pullRes.json();
+        if (!pullJson.ok) throw new Error(pullJson.error || 'Cloud pull failed');
+
+        await api('sync_apply_pull', { tables: pullJson.tables });
+        showToast('Cloud sync complete!');
+        await bootstrap();
+    } catch (e) {
+        showToast('Sync failed: ' + e.message);
+    } finally {
+        syncBtn.classList.remove('syncing');
+    }
+}
+
+/* PRINT & BACKUP */
+function printReport(rep) {
+    const title = state.data?.settings?.app_title || 'ClearWallet';
+    const rowsHtml = (arr, isInc) => arr.map(x => `<div class="tp-row"><span>${esc(x.name)}</span><span>${fmtMoney(x.total)}</span></div>`).join('');
+    document.getElementById('print-area').innerHTML = `
+        <div class="thermal-paper">
+            <div class="tp-center"><strong>${esc(title)}</strong><br>${esc(rep.from_date)} to ${esc(rep.to_date)}</div>
+            <div class="tp-sep"></div>
+            <strong>INCOME</strong>
+            ${rowsHtml(rep.income_by_source, true)}
+            <div class="tp-sep"></div>
+            <strong>EXPENSES</strong>
+            ${rowsHtml(rep.expense_by_category, false)}
+            <div class="tp-sep"></div>
+            <div class="tp-row"><strong>Receivables Due</strong><strong>${fmtMoney(rep.receivables_summary.remaining)}</strong></div>
+        </div>
+    `;
+    if (window.PersonalFinanceAndroid && window.PersonalFinanceAndroid.printPage) {
+        window.PersonalFinanceAndroid.printPage();
+    } else {
+        window.print();
+    }
+}
+
+async function exportCsv() {
+    const res = await api('list_ledger');
+    const lines = ['Date,Type,Category/Source,Wallet,Amount,Notes'];
+    (res.transactions || []).forEach(t => {
+        const label = t.tx_type === 'income' ? (t.source_name || '') : (t.category_name || '');
+        lines.push(`"${t.tx_date}","${t.tx_type}","${label}","${t.wallet_name || ''}",${t.amount},"${(t.notes || '').replace(/"/g, '""')}"`);
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `finance_ledger_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+}
+
+async function downloadJsonBackup() {
+    const res = await api('export_json');
+    const blob = new Blob([JSON.stringify(res.backup, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `finance_backup_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+}
+
+document.addEventListener('DOMContentLoaded', bootstrap);
