@@ -6,6 +6,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.net.Uri;
@@ -42,6 +43,7 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 
 import org.json.JSONObject;
 
@@ -71,6 +73,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String BASE_URL = "http://127.0.0.1:" + PORT + "/";
     private static final String OTA_VERSION_URL = "https://github.com/laiqahmadkhawaja/ClearWallet/releases/download/latest/version.json";
     private static final String OTA_ZIP_URL = "https://github.com/laiqahmadkhawaja/ClearWallet/releases/download/latest/www-update.zip";
+    private static final String OTA_APK_URL = "https://github.com/laiqahmadkhawaja/ClearWallet/releases/download/latest/app-debug.apk";
 
     private WebView webView;
     private LinearLayout loadingLayout;
@@ -277,6 +280,53 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private long getInstalledVersionCode() {
+        try {
+            PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                return pInfo.getLongVersionCode();
+            }
+            return pInfo.versionCode;
+        } catch (Exception e) {
+            return 1;
+        }
+    }
+
+    private void downloadAndInstallApk(long remoteVerCode) {
+        try {
+            setStatus("ایپ کی نئی APK اپڈیٹ ڈاؤن لوڈ ہو رہی ہے...\nDownloading App Update (v" + remoteVerCode + ")...");
+            HttpURLConnection apkConn = (HttpURLConnection) new URL(OTA_APK_URL).openConnection();
+            apkConn.setConnectTimeout(5000);
+            apkConn.setReadTimeout(30000);
+            apkConn.setInstanceFollowRedirects(true);
+            if (apkConn.getResponseCode() != 200) {
+                apkConn.disconnect();
+                return;
+            }
+            File apkFile = new File(getCacheDir(), "clearwallet-update.apk");
+            try (InputStream in = new BufferedInputStream(apkConn.getInputStream());
+                 FileOutputStream out = new FileOutputStream(apkFile)) {
+                byte[] buf = new byte[8192];
+                int len;
+                while ((len = in.read(buf)) > 0) {
+                    out.write(buf, 0, len);
+                }
+            }
+            apkConn.disconnect();
+
+            Uri apkUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", apkFile);
+            Intent installIntent = new Intent(Intent.ACTION_VIEW);
+            installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            runOnUiThread(() -> {
+                try {
+                    startActivity(installIntent);
+                } catch (Exception ignored) {}
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
     private void checkAndApplyOtaUpdate(File wwwDir) {
         try {
             String localCommit = "";
@@ -305,6 +355,11 @@ public class MainActivity extends AppCompatActivity {
             conn.disconnect();
 
             JSONObject remoteObj = new JSONObject(remoteJson);
+            long remoteVerCode = remoteObj.optLong("versionCode", 0);
+            if (remoteVerCode > getInstalledVersionCode()) {
+                downloadAndInstallApk(remoteVerCode);
+            }
+
             String remoteCommit = remoteObj.optString("commit", "");
             if (remoteCommit.isEmpty() || remoteCommit.equals(localCommit)) {
                 return;
