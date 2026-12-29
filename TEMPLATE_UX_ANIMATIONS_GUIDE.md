@@ -104,3 +104,44 @@ Place `#top-progress-bar` and `#ptr-indicator` immediately after `</header>` and
 3. **Directional Routing (`setRoute`, `goBack`, `render`)**: Compare `TAB_ORDER[tab]` vs `TAB_ORDER[prev]` to apply `view-slide-next` or `view-slide-prev` (and `prev` on `goBack()`).
 4. **Animated Modal Close (`closeModal`)**: Add `.closing` class and wait `175ms` before adding `.hidden`.
 5. **Pull-to-Refresh (`initPullToRefresh`)**: Attach `touchstart`, `touchmove`, and `touchend` on `.app-shell` when `window.scrollY <= 2` (and modals/PIN lock are closed), calling `refreshCurrentPage()` when pulled past `66px`.
+
+---
+
+## 4. Native Android Confirmation & Alert Dialogs (`MainActivity.java`)
+
+By default, Android WebView's `confirm()` and `alert()` show `"The page at http://127.0.0.1 says:"`. Override `onJsConfirm` and `onJsAlert` inside `WebChromeClient` to render a clean native `AlertDialog`:
+
+### Imports
+```java
+import android.webkit.JsResult;
+import androidx.appcompat.app.AlertDialog;
+```
+
+### Inside `webView.setWebChromeClient(new WebChromeClient() { ... })`
+```java
+@Override
+public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+    boolean isDelete = message != null && message.toLowerCase().contains("delete");
+    new AlertDialog.Builder(MainActivity.this)
+            .setTitle(isDelete ? "Confirm Delete" : getString(R.string.app_name))
+            .setMessage(message)
+            .setPositiveButton(isDelete ? "Delete" : "Confirm", (d, w) -> result.confirm())
+            .setNegativeButton("Cancel", (d, w) -> result.cancel())
+            .setOnCancelListener(d -> result.cancel())
+            .show();
+    return true;
+}
+
+@Override
+public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+    new AlertDialog.Builder(MainActivity.this)
+            .setTitle(getString(R.string.app_name))
+            .setMessage(message)
+            .setPositiveButton("OK", (d, w) -> result.confirm())
+            .setOnCancelListener(d -> result.cancel())
+            .show();
+    return true;
+}
+```
+
+> Always include `.setOnCancelListener(d -> result.cancel())` so pressing Back or tapping outside never leaves the WebView JS thread waiting.
