@@ -1084,6 +1084,45 @@ try {
             }
             json_out(['ok' => true, 'backup' => $dump]);
 
+        case 'download_export':
+            $format = strtolower((string)($_GET['format'] ?? 'csv'));
+            $today = date('Y-m-d');
+            if ($format === 'json') {
+                $dump = ['exported_at' => utc_now(), 'settings' => get_settings_map($conn)];
+                foreach ($SYNC_TABLES as $tbl => $cols) {
+                    $dump[$tbl] = fetch_all_assoc($conn->query("SELECT " . implode(', ', $cols) . " FROM {$tbl}"));
+                }
+                header('Content-Type: application/json; charset=utf-8');
+                header("Content-Disposition: attachment; filename=\"clearwallet_backup_{$today}.json\"");
+                echo json_encode($dump, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+                exit;
+            }
+            $where = ["t.deleted_at IS NULL"];
+            $from = $_GET['from_date'] ?? '';
+            $to   = $_GET['to_date'] ?? '';
+            if ($from !== '') $where[] = "t.tx_date >= '" . db_esc($conn, $from) . "'";
+            if ($to !== '')   $where[] = "t.tx_date <= '" . db_esc($conn, $to) . "'";
+            $rows = fetch_all_assoc($conn->query("
+                SELECT t.tx_date, t.tx_type, t.amount, w.name AS wallet_name, s.name AS source_name, c.name AS category_name, pt.name AS party_name, t.notes
+                FROM transactions t
+                LEFT JOIN wallets w ON t.wallet_uuid = w.uuid
+                LEFT JOIN income_sources s ON t.source_uuid = s.uuid
+                LEFT JOIN expense_categories c ON t.category_uuid = c.uuid
+                LEFT JOIN parties pt ON t.party_uuid = pt.uuid
+                WHERE " . implode(' AND ', $where) . "
+                ORDER BY t.tx_date DESC, t.id DESC
+            "));
+            header('Content-Type: text/csv; charset=utf-8');
+            header("Content-Disposition: attachment; filename=\"clearwallet_report_{$today}.csv\"");
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['Date', 'Type', 'Category/Source', 'Wallet', 'Party', 'Amount', 'Notes']);
+            foreach ($rows as $r) {
+                $label = $r['tx_type'] === 'income' ? ($r['source_name'] ?? '') : ($r['category_name'] ?? '');
+                fputcsv($out, [$r['tx_date'], $r['tx_type'], $label, $r['wallet_name'] ?? '', $r['party_name'] ?? '', $r['amount'], $r['notes'] ?? '']);
+            }
+            fclose($out);
+            exit;
+
         default:
             json_out(['ok' => false, 'error' => 'Unknown action: ' . $action], 400);
     }

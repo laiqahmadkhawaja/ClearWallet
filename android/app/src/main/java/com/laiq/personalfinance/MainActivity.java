@@ -454,6 +454,11 @@ public class MainActivity extends AppCompatActivity {
 
     public class AndroidBridge {
         @JavascriptInterface
+        public void printPage() {
+            runOnUiThread(() -> printCurrentPage());
+        }
+
+        @JavascriptInterface
         public void exportSqliteBackup() {
             new Thread(() -> {
                 File dbFile = new File(getFilesDir(), "personal_finance.db");

@@ -291,7 +291,8 @@ html, body {
 
 @media print {
     @page { margin: 8mm; }
-    body * { visibility: hidden; }
+    .app-shell, #modal-overlay, #toast, #splash-loader, #pin-lock-screen { display: none !important; }
+    body { background: #fff !important; }
+    #print-area { display: block !important; position: static; width: 100%; }
     #print-area, #print-area * { visibility: visible; }
-    #print-area { display: block !important; position: absolute; left: 0; top: 0; width: 100%; }
 }

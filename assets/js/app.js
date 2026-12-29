@@ -1280,50 +1280,73 @@ async function syncWithCloud(silent = false) {
 }
 
 /* PRINT & BACKUP */
-function printReport(rep) {
-    const title = state.data?.settings?.app_title || 'ClearWallet';
-    const rowsHtml = (arr, isInc) => arr.map(x => `<div class="tp-row"><span>${esc(x.name)}</span><span>${fmtMoney(x.total)}</span></div>`).join('');
-    document.getElementById('print-area').innerHTML = `
-        <div class="thermal-paper">
-            <div class="tp-center"><strong>${esc(title)}</strong><br>${esc(rep.from_date)} to ${esc(rep.to_date)}</div>
-            <div class="tp-sep"></div>
-            <strong>INCOME</strong>
-            ${rowsHtml(rep.income_by_source, true)}
-            <div class="tp-sep"></div>
-            <strong>EXPENSES</strong>
-            ${rowsHtml(rep.expense_by_category, false)}
-            <div class="tp-sep"></div>
-            <div class="tp-row"><strong>Receivables Due</strong><strong>${fmtMoney(rep.receivables_summary.remaining)}</strong></div>
-        </div>
-    `;
-    if (window.PersonalFinanceAndroid && window.PersonalFinanceAndroid.printPage) {
-        window.PersonalFinanceAndroid.printPage();
+function triggerPrintHtml(html, title = 'Report') {
+    document.getElementById('print-area').innerHTML = html;
+    if (window.PersonalFinanceAndroid) {
+        if (typeof window.PersonalFinanceAndroid.printPage === 'function') {
+            window.PersonalFinanceAndroid.printPage();
+        } else {
+            openModal(title + ' Preview', `
+                <div style="margin-bottom:10px;">${html}</div>
+                <button class="btn btn-primary btn-lg" onclick="copyPrintText()">Copy Report Text</button>
+                <div class="lc-sub" style="margin-top:8px;text-align:center;">Install the latest APK update for direct Print / Save PDF.</div>
+            `);
+        }
     } else {
         window.print();
     }
 }
 
-async function exportCsv() {
-    const res = await api('list_ledger');
-    const lines = ['Date,Type,Category/Source,Wallet,Amount,Notes'];
-    (res.transactions || []).forEach(t => {
-        const label = t.tx_type === 'income' ? (t.source_name || '') : (t.category_name || '');
-        lines.push(`"${t.tx_date}","${t.tx_type}","${label}","${t.wallet_name || ''}",${t.amount},"${(t.notes || '').replace(/"/g, '""')}"`);
-    });
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+async function copyPrintText() {
+    const el = document.getElementById('print-area');
+    const txt = (el?.innerText || '').trim();
+    try {
+        await navigator.clipboard.writeText(txt);
+        showToast('Report copied!');
+    } catch (_) {
+        showToast('Select and copy the report text above');
+    }
+}
+
+function printReport(rep) {
+    const title = state.data?.settings?.app_title || 'ClearWallet';
+    const rowsHtml = (arr) => arr.map(x => `<div class="tp-row"><span>${esc(x.name)}</span><span>${fmtMoney(x.total)}</span></div>`).join('');
+    const html = `
+        <div class="thermal-paper">
+            <div class="tp-center"><strong>${esc(title)}</strong><br>${esc(rep.from_date)} to ${esc(rep.to_date)}</div>
+            <div class="tp-sep"></div>
+            <strong>INCOME</strong>
+            ${rowsHtml(rep.income_by_source) || '<div class="tp-row"><span>None</span><span>0</span></div>'}
+            <div class="tp-sep"></div>
+            <strong>EXPENSES</strong>
+            ${rowsHtml(rep.expense_by_category) || '<div class="tp-row"><span>None</span><span>0</span></div>'}
+            <div class="tp-sep"></div>
+            <div class="tp-row"><strong>Due In (Receivables)</strong><strong>${fmtMoney(rep.receivables_summary.remaining)}</strong></div>
+            <div class="tp-row"><strong>Due Out (Payables)</strong><strong>${fmtMoney(rep.payables_summary?.remaining || 0)}</strong></div>
+        </div>
+    `;
+    triggerPrintHtml(html, 'Report');
+}
+
+function triggerDownloadUrl(url) {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `finance_ledger_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.href = url;
+    a.download = '';
+    document.body.appendChild(a);
     a.click();
+    a.remove();
+}
+
+async function exportCsv() {
+    const r = state.reportRange || {};
+    const qs = new URLSearchParams({ action: 'download_export', format: 'csv' });
+    if (state.route === 'reports' && r.from) qs.set('from_date', r.from);
+    if (state.route === 'reports' && r.to) qs.set('to_date', r.to);
+    triggerDownloadUrl(`api.php?${qs.toString()}`);
 }
 
 async function downloadJsonBackup() {
-    const res = await api('export_json');
-    const blob = new Blob([JSON.stringify(res.backup, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `finance_backup_${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
+    triggerDownloadUrl('api.php?action=download_export&format=json');
 }
 
 /* 6. PARTIES / KHATA */
@@ -1476,21 +1499,17 @@ function printPartyLedger() {
     const rowsHtml = data.entries.map(e =>
         `<div class="tp-row"><span>${esc(e.entry_date)} ${esc(e.label)}</span><span>${fmtMoney(e.amount)}</span></div>`
     ).join('');
-    document.getElementById('print-area').innerHTML = `
+    const html = `
         <div class="thermal-paper">
             <div class="tp-center"><strong>${esc(p.name)} — Khata</strong><br>Net Udhar: ${fmtMoney(s.net_udhar)}</div>
             <div class="tp-sep"></div>
             <div class="tp-row"><span>Cash In</span><span>${fmtMoney(s.total_cash_in)}</span></div>
             <div class="tp-row"><span>Cash Out</span><span>${fmtMoney(s.total_cash_out)}</span></div>
             <div class="tp-sep"></div>
-            ${rowsHtml}
+            ${rowsHtml || '<div class="tp-row"><span>No entries</span><span>0</span></div>'}
         </div>
     `;
-    if (window.PersonalFinanceAndroid && window.PersonalFinanceAndroid.printPage) {
-        window.PersonalFinanceAndroid.printPage();
-    } else {
-        window.print();
-    }
+    triggerPrintHtml(html, `${p.name} Khata`);
 }
 
 /* 7. MONTHLY RECURRING RULES */
