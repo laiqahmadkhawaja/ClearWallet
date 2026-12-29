@@ -88,6 +88,8 @@ public class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<Intent> fileChooserLauncher;
     private File pendingApkInstall;
     private long lastBackPressTime = 0;
+    private int bioFailCount = 0;
+    private static final int MAX_BIO_FAILS = 5;
     private final StringBuilder phpLog = new StringBuilder();
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -465,18 +467,34 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public int getBiometricFailCount() {
+            return bioFailCount;
+        }
+
+        @JavascriptInterface
+        public void resetBiometricFailCount() {
+            bioFailCount = 0;
+        }
+
+        @JavascriptInterface
         public void promptBiometricUnlock() {
             runOnUiThread(() -> {
+                if (bioFailCount >= MAX_BIO_FAILS) {
+                    notifyBiometricResult(false, "Fingerprint disabled after 5 failed tries. Use PIN.");
+                    return;
+                }
                 if (!canUseBiometric()) {
                     notifyBiometricResult(false, "Biometric not available");
                     return;
                 }
+                final BiometricPrompt[] promptHolder = new BiometricPrompt[1];
                 BiometricPrompt prompt = new BiometricPrompt(
                         MainActivity.this,
                         ContextCompat.getMainExecutor(MainActivity.this),
                         new BiometricPrompt.AuthenticationCallback() {
                             @Override
                             public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) {
+                                bioFailCount = 0;
                                 notifyBiometricResult(true, "");
                             }
 
@@ -487,13 +505,20 @@ public class MainActivity extends AppCompatActivity {
 
                             @Override
                             public void onAuthenticationFailed() {
-                                // User can retry until error/cancel
+                                bioFailCount++;
+                                if (bioFailCount >= MAX_BIO_FAILS) {
+                                    if (promptHolder[0] != null) {
+                                        promptHolder[0].cancelAuthentication();
+                                    }
+                                    notifyBiometricResult(false, "Fingerprint disabled after 5 failed tries. Use PIN.");
+                                }
                             }
                         }
                 );
+                promptHolder[0] = prompt;
                 BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
                         .setTitle("Unlock ClearWallet")
-                        .setSubtitle("Use your fingerprint or biometric")
+                        .setSubtitle("Use your fingerprint or cancel to enter PIN")
                         .setNegativeButtonText("Use PIN")
                         .build();
                 prompt.authenticate(info);

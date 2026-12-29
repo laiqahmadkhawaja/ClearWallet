@@ -148,6 +148,7 @@ function pinKey(k) {
             sessionStorage.setItem('cw_unlocked', '1');
             document.getElementById('pin-lock-screen').classList.add('hidden');
             state.pinEntry = '';
+            try { window.PersonalFinanceAndroid?.resetBiometricFailCount?.(); } catch (_) {}
         } else {
             showToast('Incorrect PIN');
             state.pinEntry = '';
@@ -171,17 +172,39 @@ function canUseBiometric() {
     }
 }
 
+function getBioFailCount() {
+    try {
+        if (window.PersonalFinanceAndroid && typeof window.PersonalFinanceAndroid.getBiometricFailCount === 'function') {
+            return Number(window.PersonalFinanceAndroid.getBiometricFailCount() || 0);
+        }
+    } catch (_) {}
+    return 0;
+}
+
+function isBioEnabled() {
+    const val = state.data?.settings?.biometric_enabled;
+    return (val === undefined || val === '' || val === '1') && canUseBiometric() && getBioFailCount() < 5;
+}
+
 function showPinLockScreen(autoPromptBio = false) {
     document.getElementById('pin-lock-screen').classList.remove('hidden');
-    const bioEnabled = (state.data?.settings?.biometric_enabled || '0') === '1' && canUseBiometric();
+    const bioEnabled = isBioEnabled();
     const bioBtn = document.getElementById('pin-bio-btn');
     if (bioBtn) bioBtn.classList.toggle('hidden', !bioEnabled);
     if (autoPromptBio && bioEnabled) {
         triggerBiometricUnlock();
+    } else if (getBioFailCount() >= 5 && canUseBiometric()) {
+        showToast('Fingerprint disabled after 5 failed tries. Use PIN.');
     }
 }
 
 function triggerBiometricUnlock() {
+    if (getBioFailCount() >= 5) {
+        const bioBtn = document.getElementById('pin-bio-btn');
+        if (bioBtn) bioBtn.classList.add('hidden');
+        showToast('Fingerprint disabled after 5 failed tries. Use PIN.');
+        return;
+    }
     if (window.PersonalFinanceAndroid && typeof window.PersonalFinanceAndroid.promptBiometricUnlock === 'function') {
         window.PersonalFinanceAndroid.promptBiometricUnlock();
     }
@@ -194,8 +217,14 @@ window.onAndroidBiometricResult = function (ok, msg) {
         sessionStorage.setItem('cw_unlocked', '1');
         updatePinDots();
         document.getElementById('pin-lock-screen').classList.add('hidden');
-    } else if (msg && !/use pin|cancel/i.test(msg)) {
-        showToast(msg);
+    } else {
+        if (getBioFailCount() >= 5 || /5 failed|lockout|too many/i.test(msg || '')) {
+            const bioBtn = document.getElementById('pin-bio-btn');
+            if (bioBtn) bioBtn.classList.add('hidden');
+            showToast('Fingerprint disabled after 5 failed tries. Use PIN.');
+        } else if (msg && !/use pin|cancel/i.test(msg)) {
+            showToast(msg);
+        }
     }
 };
 
@@ -653,7 +682,7 @@ function renderSettings() {
             ${canUseBiometric() ? `
                 <div class="form-group">
                     <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;">
-                        <input type="checkbox" id="set-bio" ${(st.biometric_enabled || '0') === '1' ? 'checked' : ''}> Enable Fingerprint / Biometric Unlock
+                        <input type="checkbox" id="set-bio" ${(st.biometric_enabled === undefined || st.biometric_enabled === '' || st.biometric_enabled === '1') ? 'checked' : ''}> Enable Fingerprint / Biometric Unlock
                     </label>
                 </div>
             ` : ''}
