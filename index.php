@@ -78,6 +78,13 @@
             </button>
         </div>
     </header>
+    <div id="top-progress-bar" class="hidden"><div class="tpb-fill"></div></div>
+    <div id="ptr-indicator" aria-hidden="true">
+        <span class="ptr-spinner">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M19 12l-7 7-7-7"/></svg>
+        </span>
+        <span id="ptr-text">Pull to refresh</span>
+    </div>
 
     <main id="app-view"></main>
 

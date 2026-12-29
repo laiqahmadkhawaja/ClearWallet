@@ -3,6 +3,8 @@
 const state = {
     route: 'home',
     history: [],
+    navDir: 'enter',
+    pendingRequests: 0,
     data: null,
     ledgerFilter: { type: 'all', source_type: 'all', wallet_uuid: '', from_date: '', to_date: '', q: '' },
     recFilter: 'open',
@@ -71,15 +73,35 @@ function showToast(msg) {
     el._timer = setTimeout(() => el.classList.add('hidden'), 2600);
 }
 
+function setLoading(isLoading) {
+    state.pendingRequests = Math.max(0, state.pendingRequests + (isLoading ? 1 : -1));
+    const bar = document.getElementById('top-progress-bar');
+    if (bar) bar.classList.toggle('hidden', state.pendingRequests === 0);
+}
+
+function skeletonListHtml(count = 3) {
+    return Array.from({ length: count }, () => `
+        <div class="skeleton-card">
+            <div class="skeleton-line w-60"></div>
+            <div class="skeleton-line w-40"></div>
+        </div>
+    `).join('');
+}
+
 async function api(action, payload = null, params = {}) {
     const qs = new URLSearchParams({ action, ...params }).toString();
     const opts = payload
         ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
         : { method: 'GET' };
-    const res = await fetch(`api.php?${qs}`, opts);
-    const json = await res.json();
-    if (!json.ok) throw new Error(json.error || 'Request failed');
-    return json;
+    setLoading(true);
+    try {
+        const res = await fetch(`api.php?${qs}`, opts);
+        const json = await res.json();
+        if (!json.ok) throw new Error(json.error || 'Request failed');
+        return json;
+    } finally {
+        setLoading(false);
+    }
 }
 
 async function bootstrap() {
@@ -244,9 +266,21 @@ function updatePinDots() {
     });
 }
 
+const TAB_ORDER = { home: 0, ledger: 1, receivables: 2, reports: 3 };
+
 /* Routing */
-function setRoute(tab, pushHistory = true) {
-    if (pushHistory && state.route !== tab) state.history.push(state.route);
+function setRoute(tab, pushHistory = true, dir = null) {
+    const prev = state.route;
+    if (pushHistory && prev !== tab) state.history.push(prev);
+    if (dir) {
+        state.navDir = dir;
+    } else if (prev === tab) {
+        state.navDir = 'enter';
+    } else if (TAB_ORDER[prev] !== undefined && TAB_ORDER[tab] !== undefined) {
+        state.navDir = TAB_ORDER[tab] > TAB_ORDER[prev] ? 'next' : 'prev';
+    } else {
+        state.navDir = 'next';
+    }
     state.route = tab;
 
     const subTitles = {
@@ -270,7 +304,7 @@ function setRoute(tab, pushHistory = true) {
 
 function goBack() {
     const prev = state.history.pop() || 'home';
-    setRoute(prev, false);
+    setRoute(prev, false, 'prev');
 }
 
 window.handleAndroidBack = function () {
@@ -289,9 +323,11 @@ window.handleAndroidBack = function () {
 function render() {
     if (!state.data) return;
     const view = document.getElementById('app-view');
-    view.classList.remove('view-enter');
+    const cls = state.navDir === 'next' ? 'view-slide-next' : (state.navDir === 'prev' ? 'view-slide-prev' : 'view-enter');
+    state.navDir = 'enter';
+    view.classList.remove('view-enter', 'view-slide-next', 'view-slide-prev');
     void view.offsetWidth;
-    view.classList.add('view-enter');
+    view.classList.add(cls);
     if (state.route === 'home') renderHome();
     else if (state.route === 'ledger') renderLedger();
     else if (state.route === 'receivables') renderReceivables();
@@ -314,7 +350,7 @@ function renderHome() {
     view.innerHTML = `
         <div class="hero-card">
             <div class="hero-label">${t('net_balance')}</div>
-            <div class="hero-amount">${fmtMoney(s.net_balance)}</div>
+            <div class="hero-amount value-pop">${fmtMoney(s.net_balance)}</div>
             <div class="hero-chips">
                 <div class="hero-chip">
                     <span>${t('month_income')}</span>
@@ -467,7 +503,7 @@ async function renderLedger() {
             </select>
             <input type="search" class="form-control" placeholder="Search notes..." value="${esc(f.q)}" onkeydown="if(event.key==='Enter'){state.ledgerFilter.q=this.value;renderLedger()}" onblur="if(this.value!==state.ledgerFilter.q){state.ledgerFilter.q=this.value;renderLedger()}">
         </div>
-        <div id="ledger-list" class="list-stack"><div class="list-card"><div class="lc-sub">Loading ledger...</div></div></div>
+        <div id="ledger-list" class="list-stack">${skeletonListHtml(4)}</div>
     `;
 
     try {
@@ -553,7 +589,7 @@ async function renderReports() {
             <input type="date" class="form-control" value="${esc(r.from)}" onchange="state.reportRange.from=this.value;renderReports()">
             <input type="date" class="form-control" value="${esc(r.to)}" onchange="state.reportRange.to=this.value;renderReports()">
         </div>
-        <div id="reports-content"><div class="list-card"><div class="lc-sub">Loading report...</div></div></div>
+        <div id="reports-content" class="list-stack">${skeletonListHtml(3)}</div>
     `;
 
     try {
@@ -731,12 +767,19 @@ function renderSettings() {
 
 /* MODALS */
 function openModal(title, html) {
+    const ov = document.getElementById('modal-overlay');
+    ov.classList.remove('closing', 'hidden');
     document.getElementById('modal-title').textContent = title;
     document.getElementById('modal-body').innerHTML = html;
-    document.getElementById('modal-overlay').classList.remove('hidden');
 }
 function closeModal() {
-    document.getElementById('modal-overlay').classList.add('hidden');
+    const ov = document.getElementById('modal-overlay');
+    if (ov.classList.contains('hidden') || ov.classList.contains('closing')) return;
+    ov.classList.add('closing');
+    setTimeout(() => {
+        ov.classList.add('hidden');
+        ov.classList.remove('closing');
+    }, 175);
 }
 
 function partyOptionsHtml(selectedUuid = '') {
@@ -1461,7 +1504,7 @@ async function renderPartyLedger() {
     const uuid = state.activePartyUuid;
     if (!uuid) { setRoute('parties', false); return; }
     const view = document.getElementById('app-view');
-    view.innerHTML = `<div class="list-card"><div class="lc-sub">Loading Khata...</div></div>`;
+    view.innerHTML = `<div class="list-stack">${skeletonListHtml(3)}</div>`;
     try {
         const res = await api('get_party_ledger', null, { party_uuid: uuid });
         state.activePartyLedger = res;
@@ -1742,4 +1785,87 @@ async function runRecurringNow() {
     } catch (e) { showToast(e.message); }
 }
 
-document.addEventListener('DOMContentLoaded', bootstrap);
+/* PULL TO REFRESH (SWIPE DOWN TO RELOAD) */
+async function refreshCurrentPage() {
+    await bootstrap();
+    if (state.data?.driver !== 'mysql') {
+        backgroundSync();
+    }
+}
+
+function initPullToRefresh() {
+    const shell = document.querySelector('.app-shell');
+    const ptr = document.getElementById('ptr-indicator');
+    const ptrText = document.getElementById('ptr-text');
+    if (!shell || !ptr) return;
+
+    let startY = 0;
+    let pulling = false;
+    let dist = 0;
+    const THRESHOLD = 66;
+
+    shell.addEventListener('touchstart', (e) => {
+        if (window.scrollY > 2) return;
+        const modalOpen = !document.getElementById('modal-overlay').classList.contains('hidden');
+        const pinOpen = !document.getElementById('pin-lock-screen').classList.contains('hidden');
+        if (modalOpen || pinOpen || ptr.classList.contains('ptr-refreshing')) return;
+        startY = e.touches[0].clientY;
+        pulling = true;
+        dist = 0;
+    }, { passive: true });
+
+    shell.addEventListener('touchmove', (e) => {
+        if (!pulling) return;
+        const dy = e.touches[0].clientY - startY;
+        if (dy <= 0 || window.scrollY > 2) {
+            if (dist > 0) {
+                dist = 0;
+                ptr.style.height = '0px';
+                ptr.style.opacity = '0';
+                ptr.classList.remove('ptr-pulling', 'ptr-ready');
+            }
+            return;
+        }
+        dist = Math.min(92, dy * 0.48);
+        ptr.classList.add('ptr-pulling');
+        ptr.style.height = `${dist}px`;
+        ptr.style.opacity = String(Math.min(1, dist / 45));
+        if (dist >= THRESHOLD) {
+            ptr.classList.add('ptr-ready');
+            ptrText.textContent = 'Release to refresh';
+        } else {
+            ptr.classList.remove('ptr-ready');
+            ptrText.textContent = 'Pull to refresh';
+        }
+    }, { passive: true });
+
+    shell.addEventListener('touchend', async () => {
+        if (!pulling) return;
+        pulling = false;
+        ptr.classList.remove('ptr-pulling');
+        if (dist >= THRESHOLD) {
+            ptr.classList.remove('ptr-ready');
+            ptr.classList.add('ptr-refreshing');
+            ptr.style.height = '44px';
+            ptr.style.opacity = '1';
+            ptrText.textContent = 'Refreshing...';
+            try {
+                await refreshCurrentPage();
+            } finally {
+                ptr.classList.remove('ptr-refreshing');
+                ptr.style.height = '0px';
+                ptr.style.opacity = '0';
+                ptrText.textContent = 'Pull to refresh';
+            }
+        } else {
+            ptr.classList.remove('ptr-ready');
+            ptr.style.height = '0px';
+            ptr.style.opacity = '0';
+        }
+    }, { passive: true });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    initPullToRefresh();
+    bootstrap();
+});
