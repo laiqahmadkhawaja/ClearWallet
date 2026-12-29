@@ -86,6 +86,7 @@ function compute_wallets_with_balance($conn): array {
         $w['opening_balance'] = (float)$w['opening_balance'];
         $w['balance'] = round($w['opening_balance'] + ($map[$w['uuid']] ?? 0.0), 2);
     }
+    unset($w);
     return $wallets;
 }
 
@@ -106,14 +107,15 @@ $SYNC_TABLES = [
     'transactions' => ['uuid', 'tx_type', 'amount', 'wallet_uuid', 'source_uuid', 'category_uuid', 'receivable_uuid', 'tx_date', 'notes', 'created_at', 'updated_at', 'deleted_at'],
 ];
 
-function upsert_sync_row($conn, string $table, array $cols, array $row, string $targetSyncStatus): void {
+function upsert_sync_row($conn, string $table, array $cols, array $row, string $targetSyncStatus, bool $preferIncomingIfSynced = false): void {
     $uuid = db_esc($conn, $row['uuid'] ?? '');
     if ($uuid === '') return;
 
     $incomingUpdated = (string)($row['updated_at'] ?? utc_now());
-    $existingRes = $conn->query("SELECT updated_at FROM {$table} WHERE uuid = '{$uuid}' LIMIT 1");
+    $existingRes = $conn->query("SELECT updated_at, sync_status FROM {$table} WHERE uuid = '{$uuid}' LIMIT 1");
     if ($existingRes && ($existing = $existingRes->fetch_assoc())) {
-        if ($existing['updated_at'] >= $incomingUpdated) {
+        $isLocalPending = ($existing['sync_status'] ?? '') === 'pending';
+        if ((!$preferIncomingIfSynced || $isLocalPending) && $existing['updated_at'] >= $incomingUpdated) {
             return; // Keep newer or equal record
         }
         $sets = [];
@@ -161,6 +163,7 @@ try {
                 $rec['received_amount'] = (float)$rec['received_amount'];
                 $rec['remaining_amount'] = max(0, round($rec['expected_amount'] - $rec['received_amount'], 2));
             }
+            unset($rec);
 
             $recent = fetch_all_assoc($conn->query("
                 SELECT t.*, w.name AS wallet_name, s.name AS source_name, s.source_type, c.name AS category_name, c.color AS category_color
@@ -585,7 +588,7 @@ try {
             try {
                 foreach ($SYNC_TABLES as $tbl => $cols) {
                     foreach (($tables[$tbl] ?? []) as $row) {
-                        upsert_sync_row($conn, $tbl, $cols, $row, 'synced');
+                        upsert_sync_row($conn, $tbl, $cols, $row, 'synced', true);
                     }
                 }
                 $now = utc_now();

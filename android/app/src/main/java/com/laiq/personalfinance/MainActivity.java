@@ -38,6 +38,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
@@ -84,6 +85,7 @@ public class MainActivity extends AppCompatActivity {
     private ValueCallback<Uri[]> fileUploadCallback;
     private ActivityResultLauncher<Intent> fileChooserLauncher;
     private File pendingApkInstall;
+    private long lastBackPressTime = 0;
     private final StringBuilder phpLog = new StringBuilder();
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -101,6 +103,28 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
         );
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (webView != null && webView.getVisibility() == View.VISIBLE) {
+                    webView.evaluateJavascript("(function(){ return window.handleAndroidBack ? window.handleAndroidBack() : false; })()", value -> {
+                        if ("true".equals(value)) {
+                            return;
+                        }
+                        long now = System.currentTimeMillis();
+                        if (now - lastBackPressTime < 2000) {
+                            finish();
+                        } else {
+                            lastBackPressTime = now;
+                            Toast.makeText(MainActivity.this, "Press back again to exit", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                } else {
+                    finish();
+                }
+            }
+        });
 
         FrameLayout root = new FrameLayout(this);
 

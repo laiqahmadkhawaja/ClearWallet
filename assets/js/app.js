@@ -180,6 +180,19 @@ function goBack() {
     setRoute(prev, false);
 }
 
+window.handleAndroidBack = function () {
+    const modal = document.getElementById('modal-overlay');
+    if (modal && !modal.classList.contains('hidden')) {
+        closeModal();
+        return true;
+    }
+    if (state.route !== 'home') {
+        goBack();
+        return true;
+    }
+    return false;
+};
+
 function render() {
     if (!state.data) return;
     const view = document.getElementById('app-view');
@@ -629,6 +642,7 @@ async function submitQuickTx(mode) {
         closeModal();
         showToast('Saved!');
         await bootstrap();
+        backgroundSync();
     } catch (e) { showToast(e.message); }
 }
 
@@ -644,6 +658,7 @@ async function submitQuickReceivable() {
         closeModal();
         showToast('Receivable added!');
         await bootstrap();
+        backgroundSync();
     } catch (e) { showToast(e.message); }
 }
 
@@ -713,11 +728,45 @@ function openReceivableDetail(uuid) {
             <div class="lc-right"><div class="amt-green">${fmtMoney(r.remaining_amount)}</div><div class="lc-sub">Remaining</div></div>
         </div>
         ${r.notes ? `<p style="font-size:13px;color:var(--text-muted);">${esc(r.notes)}</p>` : ''}
-        <div class="btn-row-2">
+        <div class="btn-row-2" style="margin-bottom:8px;">
             ${r.status !== 'settled' ? `<button class="btn btn-primary" onclick="openReceivePaymentModal('${r.uuid}')">Receive Payment</button>` : '<div></div>'}
-            <button class="btn btn-maroon" onclick="deleteReceivable('${r.uuid}')">Delete</button>
+            <button class="btn btn-soft" onclick="openEditReceivableModal('${r.uuid}')">Edit</button>
         </div>
+        <button class="btn btn-maroon btn-lg" onclick="deleteReceivable('${r.uuid}')">Delete</button>
     `);
+}
+
+function openEditReceivableModal(uuid) {
+    const r = (state.data.receivables || []).find(x => x.uuid === uuid);
+    if (!r) return;
+    const sources = state.data.income_sources || [];
+    openModal('Edit Expected Income', `
+        <div class="form-group"><label class="form-label">From Whom / Source Name</label><input id="er-payer" class="form-control" value="${esc(r.payer_name)}"></div>
+        <div class="form-group"><label class="form-label">Expected Amount</label><input id="er-amount" type="number" step="0.01" inputmode="decimal" class="form-control amount-big" value="${r.expected_amount}"></div>
+        <div class="form-group"><label class="form-label">Income Source</label>
+            <select id="er-source" class="form-control">${sources.map(s => `<option value="${s.uuid}" ${r.source_uuid === s.uuid ? 'selected' : ''}>${esc(s.name)} (${s.source_type})</option>`).join('')}</select>
+        </div>
+        <div class="form-group"><label class="form-label">Expected Date</label><input id="er-date" type="date" class="form-control" value="${esc(r.due_date || '')}"></div>
+        <div class="form-group"><label class="form-label">Notes</label><input id="er-notes" class="form-control" value="${esc(r.notes || '')}"></div>
+        <button class="btn btn-primary btn-lg" onclick="submitEditReceivable('${r.uuid}')">Update Expected Income</button>
+    `);
+}
+
+async function submitEditReceivable(uuid) {
+    try {
+        await api('save_receivable', {
+            uuid,
+            payer_name: document.getElementById('er-payer').value,
+            expected_amount: parseFloat(document.getElementById('er-amount').value),
+            source_uuid: document.getElementById('er-source').value,
+            due_date: document.getElementById('er-date').value,
+            notes: document.getElementById('er-notes').value,
+        });
+        closeModal();
+        showToast('Updated!');
+        await bootstrap();
+        backgroundSync();
+    } catch (e) { showToast(e.message); }
 }
 
 function openReceivePaymentModal(uuid) {
@@ -751,6 +800,7 @@ async function submitReceivePayment(recUuid) {
         closeModal();
         showToast('Payment recorded in ledger!');
         await bootstrap();
+        backgroundSync();
     } catch (e) { showToast(e.message); }
 }
 
@@ -863,6 +913,7 @@ async function submitTransfer() {
         closeModal();
         showToast('Transfer complete!');
         await bootstrap();
+        backgroundSync();
     } catch (e) { showToast(e.message); }
 }
 
@@ -919,6 +970,12 @@ async function saveGeneralSettings() {
     } catch (e) { showToast(e.message); }
 }
 
+function backgroundSync() {
+    if ((state.data?.settings?.cloud_sync_url || '').trim() !== '' && navigator.onLine !== false) {
+        syncWithCloud(true);
+    }
+}
+
 async function syncWithCloud(silent = false) {
     const baseUrl = (state.data?.settings?.cloud_sync_url || '').trim().replace(/\/+$/, '');
     const token = state.data?.settings?.cloud_sync_token || '';
@@ -944,7 +1001,7 @@ async function syncWithCloud(silent = false) {
 
         await api('sync_mark_synced', { uuids: pushJson.accepted });
 
-        const since = state.data.settings.last_synced_at || '1970-01-01 00:00:00';
+        const since = '1970-01-01 00:00:00';
         const pullRes = await fetch(`${baseUrl}/api.php?action=sync_pull&since=${encodeURIComponent(since)}`, {
             headers: { 'X-Sync-Token': token },
             signal: ctrl.signal,
