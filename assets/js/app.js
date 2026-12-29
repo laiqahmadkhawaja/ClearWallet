@@ -809,6 +809,7 @@ function openModal(title, html) {
     ov.classList.remove('closing', 'hidden');
     document.getElementById('modal-title').textContent = title;
     document.getElementById('modal-body').innerHTML = html;
+    attachAmountCalculators();
 }
 function closeModal() {
     const ov = document.getElementById('modal-overlay');
@@ -818,6 +819,198 @@ function closeModal() {
         ov.classList.add('hidden');
         ov.classList.remove('closing');
     }, 175);
+}
+
+/* BUILT-IN CALCULATOR (DIGIKHATA STYLE) */
+function evalCalcExpr(raw) {
+    if (raw === null || raw === undefined) return NaN;
+    let s = String(raw).trim()
+        .replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-')
+        .replace(/,/g, '').replace(/\s+/g, '');
+    if (!s) return NaN;
+    if (/^[0-9]+(\.[0-9]+)?$/.test(s)) return parseFloat(s);
+
+    // Support pocket-calculator % like 1000+10% -> 1000+(1000*10/100)
+    s = s.replace(/([0-9]+(?:\.[0-9]+)?)([+-])([0-9]+(?:\.[0-9]+)?)%/g, (_, a, op, b) => `${a}${op}(${a}*${b}/100)`);
+    s = s.replace(/([0-9]+(?:\.[0-9]+)?)%/g, '($1/100)');
+
+    if (!/^[0-9+\-*/().]+$/.test(s)) return NaN;
+
+    const tokens = [];
+    let i = 0;
+    while (i < s.length) {
+        const ch = s[i];
+        if (/[0-9.]/.test(ch)) {
+            let num = '';
+            while (i < s.length && /[0-9.]/.test(s[i])) num += s[i++];
+            if (isNaN(Number(num))) return NaN;
+            tokens.push(Number(num));
+        } else if ('+-*/()'.includes(ch)) {
+            if (ch === '-' && (tokens.length === 0 || '+-*/('.includes(tokens[tokens.length - 1]))) {
+                // Unary minus
+                i++;
+                let num = '-';
+                while (i < s.length && /[0-9.]/.test(s[i])) num += s[i++];
+                if (num === '-' || isNaN(Number(num))) return NaN;
+                tokens.push(Number(num));
+            } else {
+                tokens.push(ch);
+                i++;
+            }
+        } else {
+            return NaN;
+        }
+    }
+
+    let pos = 0;
+    function parseExpr() {
+        let val = parseTerm();
+        while (pos < tokens.length && (tokens[pos] === '+' || tokens[pos] === '-')) {
+            const op = tokens[pos++];
+            const rhs = parseTerm();
+            val = op === '+' ? val + rhs : val - rhs;
+        }
+        return val;
+    }
+    function parseTerm() {
+        let val = parseFactor();
+        while (pos < tokens.length && (tokens[pos] === '*' || tokens[pos] === '/')) {
+            const op = tokens[pos++];
+            const rhs = parseFactor();
+            if (op === '/' && rhs === 0) return NaN;
+            val = op === '*' ? val * rhs : val / rhs;
+        }
+        return val;
+    }
+    function parseFactor() {
+        if (tokens[pos] === '(') {
+            pos++;
+            const val = parseExpr();
+            if (tokens[pos] !== ')') return NaN;
+            pos++;
+            return val;
+        }
+        const t = tokens[pos++];
+        return typeof t === 'number' ? t : NaN;
+    }
+    const res = parseExpr();
+    if (pos !== tokens.length || !isFinite(res)) return NaN;
+    return Math.round(res * 100) / 100;
+}
+
+function getAmountVal(id) {
+    const el = document.getElementById(id);
+    if (!el) return NaN;
+    const val = evalCalcExpr(el.value);
+    if (isFinite(val)) el.value = val;
+    return val;
+}
+
+function attachAmountCalculators() {
+    document.querySelectorAll('#modal-body input.amount-big').forEach(inp => {
+        if (inp.dataset.calcAttached) return;
+        inp.dataset.calcAttached = '1';
+        inp.type = 'text';
+        inp.inputMode = 'decimal';
+        inp.autocomplete = 'off';
+
+        const wrap = document.createElement('div');
+        wrap.className = 'calc-wrap';
+        inp.parentNode.insertBefore(wrap, inp);
+        wrap.appendChild(inp);
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'calc-toggle-btn';
+        btn.title = 'Calculator';
+        btn.innerHTML = '&#128425;';
+        wrap.appendChild(btn);
+
+        const preview = document.createElement('div');
+        preview.className = 'calc-preview hidden';
+        wrap.insertAdjacentElement('afterend', preview);
+
+        const pad = document.createElement('div');
+        pad.className = 'calc-pad hidden';
+        const keys = [
+            { l: 'C', cls: 'calc-fn', v: 'C' },
+            { l: '⌫', cls: 'calc-fn', v: 'BACK' },
+            { l: '%', cls: 'calc-op', v: '%' },
+            { l: '÷', cls: 'calc-op', v: '÷' },
+            { l: '7', v: '7' }, { l: '8', v: '8' }, { l: '9', v: '9' }, { l: '×', cls: 'calc-op', v: '×' },
+            { l: '4', v: '4' }, { l: '5', v: '5' }, { l: '6', v: '6' }, { l: '−', cls: 'calc-op', v: '−' },
+            { l: '1', v: '1' }, { l: '2', v: '2' }, { l: '3', v: '3' }, { l: '+', cls: 'calc-op', v: '+' },
+            { l: '0', v: '0' }, { l: '00', v: '00' }, { l: '.', v: '.' }, { l: '=', cls: 'calc-eq', v: '=' },
+        ];
+        pad.innerHTML = keys.map(k => `<button type="button" class="calc-key ${k.cls || ''}" data-v="${k.v}">${k.l}</button>`).join('');
+        preview.insertAdjacentElement('afterend', pad);
+
+        const updatePreview = () => {
+            const raw = inp.value.trim();
+            const hasOp = /[+\-*/×÷%]/.test(raw.replace(/^-/, ''));
+            if (!hasOp) {
+                preview.classList.add('hidden');
+                preview.textContent = '';
+                return;
+            }
+            const res = evalCalcExpr(raw);
+            if (isFinite(res)) {
+                preview.classList.remove('hidden');
+                preview.textContent = `= ${fmtMoney(res)}`;
+            } else {
+                preview.classList.add('hidden');
+            }
+        };
+
+        const togglePad = (force) => {
+            const show = force !== undefined ? force : pad.classList.contains('hidden');
+            pad.classList.toggle('hidden', !show);
+            btn.classList.toggle('active', show);
+            if (show) inp.readOnly = true;
+            else inp.readOnly = false;
+        };
+
+        btn.addEventListener('click', () => togglePad());
+        inp.addEventListener('input', updatePreview);
+        inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                const res = evalCalcExpr(inp.value);
+                if (isFinite(res)) {
+                    inp.value = res;
+                    updatePreview();
+                }
+            }
+        });
+
+        pad.addEventListener('click', (e) => {
+            const kBtn = e.target.closest('.calc-key');
+            if (!kBtn) return;
+            const v = kBtn.dataset.v;
+            if (v === 'C') {
+                inp.value = '';
+            } else if (v === 'BACK') {
+                inp.value = inp.value.slice(0, -1);
+            } else if (v === '=') {
+                const res = evalCalcExpr(inp.value);
+                if (isFinite(res)) {
+                    inp.value = res;
+                    togglePad(false);
+                } else {
+                    showToast('Invalid calculation');
+                }
+            } else {
+                const cur = inp.value;
+                const isOp = '+-×÷%'.includes(v);
+                if (isOp && cur === '' && v !== '−') return;
+                if (isOp && cur.length > 0 && '+-−×÷'.includes(cur.slice(-1)) && v !== '%') {
+                    inp.value = cur.slice(0, -1) + v;
+                } else {
+                    inp.value = cur + v;
+                }
+            }
+            updatePreview();
+        });
+    });
 }
 
 function partyOptionsHtml(selectedUuid = '') {
@@ -904,7 +1097,7 @@ function openQuickAddModal(mode = 'expense', preselectPartyUuid = '') {
 
 async function submitQuickTx(mode) {
     try {
-        const amount = parseFloat(document.getElementById('qa-amount').value);
+        const amount = getAmountVal('qa-amount');
         const ref = document.getElementById('qa-ref').value;
         await api('save_transaction', {
             tx_type: mode,
@@ -927,7 +1120,7 @@ async function submitQuickReceivable() {
     try {
         await api('save_receivable', {
             payer_name: document.getElementById('qa-payer').value,
-            expected_amount: parseFloat(document.getElementById('qa-amount').value),
+            expected_amount: getAmountVal('qa-amount'),
             source_uuid: document.getElementById('qa-source').value,
             party_uuid: document.getElementById('qa-party').value || null,
             due_date: document.getElementById('qa-date').value,
@@ -974,7 +1167,7 @@ async function updateTx(uuid, txType) {
         const ref = document.getElementById('ed-ref').value;
         await api('save_transaction', {
             uuid, tx_type: txType,
-            amount: parseFloat(document.getElementById('ed-amount').value),
+            amount: getAmountVal('ed-amount'),
             wallet_uuid: document.getElementById('ed-wallet').value,
             source_uuid: txType === 'income' ? ref : null,
             category_uuid: txType === 'expense' ? ref : null,
@@ -1044,7 +1237,7 @@ async function submitEditReceivable(uuid) {
         await api('save_receivable', {
             uuid,
             payer_name: document.getElementById('er-payer').value,
-            expected_amount: parseFloat(document.getElementById('er-amount').value),
+            expected_amount: getAmountVal('er-amount'),
             source_uuid: document.getElementById('er-source').value,
             party_uuid: document.getElementById('er-party').value || null,
             due_date: document.getElementById('er-date').value,
@@ -1080,7 +1273,7 @@ async function submitReceivePayment(recUuid) {
     try {
         await api('receive_payment', {
             receivable_uuid: recUuid,
-            amount: parseFloat(document.getElementById('rp-amount').value),
+            amount: getAmountVal('rp-amount'),
             wallet_uuid: document.getElementById('rp-wallet').value,
             tx_date: document.getElementById('rp-date').value,
             notes: document.getElementById('rp-notes').value,
@@ -1107,7 +1300,7 @@ async function submitQuickPayable() {
     try {
         await api('save_payable', {
             payee_name: document.getElementById('qp-payee').value,
-            expected_amount: parseFloat(document.getElementById('qp-amount').value),
+            expected_amount: getAmountVal('qp-amount'),
             category_uuid: document.getElementById('qp-cat').value,
             party_uuid: document.getElementById('qp-party').value || null,
             due_date: document.getElementById('qp-date').value,
@@ -1163,7 +1356,7 @@ async function submitPayPayable(payUuid) {
     try {
         await api('pay_payable', {
             payable_uuid: payUuid,
-            amount: parseFloat(document.getElementById('pp-amount').value),
+            amount: getAmountVal('pp-amount'),
             wallet_uuid: document.getElementById('pp-wallet').value,
             tx_date: document.getElementById('pp-date').value,
             notes: document.getElementById('pp-notes').value,
@@ -1199,7 +1392,7 @@ async function submitEditPayable(uuid) {
         await api('save_payable', {
             uuid,
             payee_name: document.getElementById('ep-payee').value,
-            expected_amount: parseFloat(document.getElementById('ep-amount').value),
+            expected_amount: getAmountVal('ep-amount'),
             category_uuid: document.getElementById('ep-cat').value,
             party_uuid: document.getElementById('ep-party').value || null,
             due_date: document.getElementById('ep-date').value,
@@ -1316,7 +1509,7 @@ async function submitTransfer() {
         await api('transfer_wallet', {
             from_wallet_uuid: document.getElementById('tr-from').value,
             to_wallet_uuid: document.getElementById('tr-to').value,
-            amount: parseFloat(document.getElementById('tr-amount').value),
+            amount: getAmountVal('tr-amount'),
             party_uuid: document.getElementById('tr-party').value || null,
             tx_date: document.getElementById('tr-date').value,
             notes: document.getElementById('tr-notes').value,
@@ -1802,7 +1995,7 @@ async function submitRecurringRule(uuid = '') {
             title: document.getElementById('rr-title').value,
             rule_type: type,
             post_mode: document.getElementById('rr-postmode').value,
-            amount: parseFloat(document.getElementById('rr-amount').value),
+            amount: getAmountVal('rr-amount'),
             day_of_month: parseInt(document.getElementById('rr-day').value, 10) || 1,
             wallet_uuid: document.getElementById('rr-wallet').value,
             to_wallet_uuid: type === 'transfer' ? document.getElementById('rr-towallet').value : null,

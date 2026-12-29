@@ -307,6 +307,39 @@ html, body {
 .form-control:focus { outline: none; border-color: var(--green-primary); box-shadow: 0 0 0 3px rgba(19, 70, 50, 0.1); }
 .amount-big { font-size: 24px; font-weight: 800; text-align: center; }
 
+/* Built-in DigiKhata-style Amount Calculator */
+.calc-wrap { position: relative; }
+.calc-wrap .amount-big { padding-right: 44px; padding-left: 44px; }
+.calc-toggle-btn {
+    position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+    width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--border);
+    background: var(--green-soft); color: var(--green-primary);
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+    font-size: 15px; transition: transform 0.12s ease, background 0.15s ease;
+}
+.calc-toggle-btn:active { transform: translateY(-50%) scale(0.92); }
+.calc-toggle-btn.active { background: var(--green-primary); color: #fff; border-color: var(--green-primary); }
+.calc-preview {
+    text-align: center; font-size: 13px; font-weight: 800; color: var(--green-primary);
+    margin-top: 5px; min-height: 18px;
+}
+.calc-pad {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 14px;
+    padding: 8px; margin-top: 8px;
+    animation: cardSlideUp 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.calc-key {
+    height: 44px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); font-size: 16px; font-weight: 700;
+    cursor: pointer; font-family: inherit;
+    transition: transform 0.1s ease, background 0.12s ease;
+}
+.calc-key:active { transform: scale(0.93); background: var(--card-muted); }
+.calc-key.calc-op { background: var(--green-soft); color: var(--green-primary); border-color: transparent; font-size: 18px; }
+.calc-key.calc-fn { background: var(--maroon-soft); color: var(--maroon); border-color: transparent; }
+.calc-key.calc-eq { background: var(--green-primary); color: #fff; border-color: var(--green-primary); font-size: 18px; }
+
 .btn { border: none; border-radius: 12px; padding: 11px 15px; font-weight: 700; font-size: 14px; cursor: pointer; font-family: inherit; transition: transform 0.14s ease, opacity 0.14s ease; }
 .btn:active { transform: scale(0.97); opacity: 0.92; }
 .btn-lg { width: 100%; padding: 13px 16px; }
