@@ -112,6 +112,7 @@ function ensure_schema($conn, string $driver): void {
 
     ensure_payables_upgrade($conn, $driver);
     ensure_v2_upgrade($conn, $driver);
+    ensure_multitenant_upgrade($conn, $driver);
 }
 
 function ensure_column_exists($conn, string $driver, string $table, string $column, string $definition): void {
@@ -175,6 +176,41 @@ function ensure_v2_upgrade($conn, string $driver): void {
     ensure_column_exists($conn, $driver, 'transactions', 'party_uuid', 'VARCHAR(64) NULL');
     ensure_column_exists($conn, $driver, 'receivables', 'party_uuid', 'VARCHAR(64) NULL');
     ensure_column_exists($conn, $driver, 'payables', 'party_uuid', 'VARCHAR(64) NULL');
+}
+
+function ensure_multitenant_upgrade($conn, string $driver): void {
+    $idCol = $driver === 'sqlite'
+        ? 'INTEGER PRIMARY KEY AUTOINCREMENT'
+        : 'INT AUTO_INCREMENT PRIMARY KEY';
+    $tblSuffix = $driver === 'sqlite' ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+
+    $conn->query("CREATE TABLE IF NOT EXISTS sync_users (
+        id {$idCol},
+        uuid VARCHAR(64) NOT NULL UNIQUE,
+        label VARCHAR(160) NOT NULL,
+        sync_token VARCHAR(120) NOT NULL UNIQUE,
+        is_active TINYINT(1) NOT NULL DEFAULT 1,
+        last_sync_at VARCHAR(30) NULL,
+        created_at VARCHAR(30) NOT NULL
+    ){$tblSuffix}");
+
+    $syncTables = [
+        'wallets', 'income_sources', 'expense_categories',
+        'parties', 'receivables', 'payables', 'transactions', 'recurring_rules'
+    ];
+    foreach ($syncTables as $tbl) {
+        ensure_column_exists($conn, $driver, $tbl, 'tenant_uuid', "VARCHAR(64) NOT NULL DEFAULT 'default'");
+        if ($driver === 'mysql') {
+            $hasIdx = $conn->query("SHOW INDEX FROM {$tbl} WHERE Key_name = 'uniq_tenant_uuid'");
+            if (!$hasIdx || $hasIdx->num_rows === 0) {
+                $oldIdx = $conn->query("SHOW INDEX FROM {$tbl} WHERE Key_name = 'uuid'");
+                if ($oldIdx && $oldIdx->num_rows > 0) {
+                    $conn->query("ALTER TABLE {$tbl} DROP INDEX uuid");
+                }
+                $conn->query("ALTER TABLE {$tbl} ADD UNIQUE KEY uniq_tenant_uuid (tenant_uuid, uuid)");
+            }
+        }
+    }
 }
 
 function ensure_payables_upgrade($conn, string $driver): void {

@@ -8,5 +8,8 @@ define('MYSQL_USER', 'your_db_user');
 define('MYSQL_PASS', 'your_db_password');
 define('MYSQL_DB',   'personal_finance');
 
-// Set a strong secret token and enter the same token in the mobile app's Cloud Sync settings.
+// Legacy single-user sync token (maps to 'default' tenant).
 define('CLOUD_API_TOKEN', 'change-this-secret-token');
+
+// Admin token for admin.php to generate/manage per-user multi-tenant tokens.
+define('CLOUD_ADMIN_TOKEN', 'change-this-admin-token');

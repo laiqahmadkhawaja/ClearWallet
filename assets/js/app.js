@@ -88,20 +88,54 @@ function skeletonListHtml(count = 3) {
     `).join('');
 }
 
+function getWebToken() {
+    const urlTok = new URLSearchParams(window.location.search).get('token');
+    if (urlTok) {
+        localStorage.setItem('cw_web_token', urlTok.trim());
+    }
+    return localStorage.getItem('cw_web_token') || '';
+}
+
 async function api(action, payload = null, params = {}) {
     const qs = new URLSearchParams({ action, ...params }).toString();
+    const headers = {};
+    const webTok = getWebToken();
+    if (webTok) headers['X-Sync-Token'] = webTok;
+    if (payload) headers['Content-Type'] = 'application/json';
     const opts = payload
-        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
-        : { method: 'GET' };
+        ? { method: 'POST', headers, body: JSON.stringify(payload) }
+        : { method: 'GET', headers };
     setLoading(true);
     try {
         const res = await fetch(`api.php?${qs}`, opts);
         const json = await res.json();
+        if (res.status === 401) {
+            const err = new Error(json.error || 'Sync token required');
+            err.isAuth = true;
+            throw err;
+        }
         if (!json.ok) throw new Error(json.error || 'Request failed');
         return json;
     } finally {
         setLoading(false);
     }
+}
+
+function promptWebTokenModal() {
+    openModal('Cloud Account Token', `
+        <div class="lc-sub" style="margin-bottom:10px;">Enter your personal Sync Token to open your ClearWallet cloud account.</div>
+        <div class="form-group"><label class="form-label">Sync Token</label>
+            <input id="web-tok-input" class="form-control ltr-input" value="${esc(getWebToken())}" placeholder="cw_..." autofocus>
+        </div>
+        <button class="btn btn-primary btn-lg" onclick="saveWebToken()">Connect</button>
+    `);
+}
+
+async function saveWebToken() {
+    const tok = (document.getElementById('web-tok-input')?.value || '').trim();
+    localStorage.setItem('cw_web_token', tok);
+    closeModal();
+    await bootstrap();
 }
 
 async function bootstrap() {
@@ -137,7 +171,11 @@ async function bootstrap() {
         }
         render();
     } catch (e) {
-        showToast('Error: ' + e.message);
+        if (e.isAuth) {
+            promptWebTokenModal();
+        } else {
+            showToast('Error: ' + e.message);
+        }
     } finally {
         const splash = document.getElementById('splash-loader');
         splash.classList.add('fade-out');
@@ -1450,8 +1488,10 @@ function printReport(rep) {
 }
 
 function triggerDownloadUrl(url) {
+    const webTok = getWebToken();
+    const fullUrl = webTok ? `${url}&token=${encodeURIComponent(webTok)}` : url;
     const a = document.createElement('a');
-    a.href = url;
+    a.href = fullUrl;
     a.download = '';
     document.body.appendChild(a);
     a.click();
