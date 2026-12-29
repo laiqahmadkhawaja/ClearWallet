@@ -70,6 +70,27 @@ function recalc_receivable($conn, string $recUuid): void {
     }
 }
 
+function recalc_payable($conn, string $payUuid): void {
+    $eu = db_esc($conn, $payUuid);
+    $sumRes = $conn->query("SELECT COALESCE(SUM(amount), 0) AS total_paid FROM transactions WHERE payable_uuid = '{$eu}' AND tx_type = 'expense' AND deleted_at IS NULL");
+    $paid = 0.0;
+    if ($sumRes && ($r = $sumRes->fetch_assoc())) {
+        $paid = (float)$r['total_paid'];
+    }
+    $payRes = $conn->query("SELECT expected_amount FROM payables WHERE uuid = '{$eu}' LIMIT 1");
+    if ($payRes && ($pay = $payRes->fetch_assoc())) {
+        $expected = (float)$pay['expected_amount'];
+        $status = 'pending';
+        if ($paid >= $expected && $expected > 0) {
+            $status = 'settled';
+        } elseif ($paid > 0) {
+            $status = 'partial';
+        }
+        $now = utc_now();
+        $conn->query("UPDATE payables SET paid_amount = {$paid}, status = '{$status}', updated_at = '{$now}', sync_status = 'pending' WHERE uuid = '{$eu}'");
+    }
+}
+
 function compute_wallets_with_balance($conn): array {
     $wallets = fetch_all_assoc($conn->query("SELECT * FROM wallets WHERE deleted_at IS NULL ORDER BY is_default DESC, id ASC"));
     $balRes = $conn->query("SELECT wallet_uuid,
@@ -104,7 +125,8 @@ $SYNC_TABLES = [
     'income_sources' => ['uuid', 'name', 'source_type', 'default_amount', 'color', 'updated_at', 'deleted_at'],
     'expense_categories' => ['uuid', 'name', 'icon', 'color', 'monthly_budget', 'updated_at', 'deleted_at'],
     'receivables' => ['uuid', 'payer_name', 'source_uuid', 'expected_amount', 'received_amount', 'due_date', 'status', 'notes', 'created_at', 'updated_at', 'deleted_at'],
-    'transactions' => ['uuid', 'tx_type', 'amount', 'wallet_uuid', 'source_uuid', 'category_uuid', 'receivable_uuid', 'tx_date', 'notes', 'created_at', 'updated_at', 'deleted_at'],
+    'payables' => ['uuid', 'payee_name', 'category_uuid', 'expected_amount', 'paid_amount', 'due_date', 'status', 'notes', 'created_at', 'updated_at', 'deleted_at'],
+    'transactions' => ['uuid', 'tx_type', 'amount', 'wallet_uuid', 'source_uuid', 'category_uuid', 'receivable_uuid', 'payable_uuid', 'tx_date', 'notes', 'created_at', 'updated_at', 'deleted_at'],
 ];
 
 function upsert_sync_row($conn, string $table, array $cols, array $row, string $targetSyncStatus, bool $preferIncomingIfSynced = false): void {
@@ -165,6 +187,14 @@ try {
             }
             unset($rec);
 
+            $payables = fetch_all_assoc($conn->query("SELECT p.*, c.name AS category_name FROM payables p LEFT JOIN expense_categories c ON p.category_uuid = c.uuid WHERE p.deleted_at IS NULL ORDER BY CASE WHEN p.status = 'settled' THEN 1 ELSE 0 END, p.due_date ASC, p.id DESC"));
+            foreach ($payables as &$pay) {
+                $pay['expected_amount'] = (float)$pay['expected_amount'];
+                $pay['paid_amount'] = (float)$pay['paid_amount'];
+                $pay['remaining_amount'] = max(0, round($pay['expected_amount'] - $pay['paid_amount'], 2));
+            }
+            unset($pay);
+
             $recent = fetch_all_assoc($conn->query("
                 SELECT t.*, w.name AS wallet_name, s.name AS source_name, s.source_type, c.name AS category_name, c.color AS category_color
                 FROM transactions t
@@ -198,6 +228,12 @@ try {
                     $pendingRecTotal += $rec['remaining_amount'];
                 }
             }
+            $pendingPayTotal = 0.0;
+            foreach ($payables as $pay) {
+                if ($pay['status'] !== 'settled') {
+                    $pendingPayTotal += $pay['remaining_amount'];
+                }
+            }
 
             $pendingSync = 0;
             foreach (array_keys($SYNC_TABLES) as $tbl) {
@@ -215,6 +251,7 @@ try {
                 'income_sources' => $sources,
                 'expense_categories' => $categories,
                 'receivables' => $receivables,
+                'payables' => $payables,
                 'recent_transactions' => $recent,
                 'summary' => [
                     'net_balance' => round($netBalance, 2),
@@ -223,6 +260,7 @@ try {
                     'month_other_income' => round((float)($mRow['month_other_income'] ?? 0), 2),
                     'month_expense' => round((float)($mRow['month_expense'] ?? 0), 2),
                     'pending_receivables' => round($pendingRecTotal, 2),
+                    'pending_payables' => round($pendingPayTotal, 2),
                     'pending_sync' => $pendingSync,
                 ],
             ]);
@@ -279,12 +317,17 @@ try {
         case 'delete_transaction':
             $uuid = db_esc($conn, $input['uuid'] ?? '');
             if ($uuid === '') json_out(['ok' => false, 'error' => 'Missing uuid'], 400);
-            $rowRes = $conn->query("SELECT receivable_uuid FROM transactions WHERE uuid = '{$uuid}' LIMIT 1");
-            $recUuid = ($rowRes && ($r = $rowRes->fetch_assoc())) ? ($r['receivable_uuid'] ?? '') : '';
+            $rowRes = $conn->query("SELECT receivable_uuid, payable_uuid FROM transactions WHERE uuid = '{$uuid}' LIMIT 1");
+            $row = $rowRes ? $rowRes->fetch_assoc() : [];
+            $recUuid = $row['receivable_uuid'] ?? '';
+            $payUuid = $row['payable_uuid'] ?? '';
             $now = utc_now();
             $conn->query("UPDATE transactions SET deleted_at = '{$now}', updated_at = '{$now}', sync_status = 'pending' WHERE uuid = '{$uuid}'");
             if ($recUuid !== '' && $recUuid !== null) {
                 recalc_receivable($conn, $recUuid);
+            }
+            if ($payUuid !== '' && $payUuid !== null) {
+                recalc_payable($conn, $payUuid);
             }
             json_out(['ok' => true]);
 
@@ -344,6 +387,77 @@ try {
             if ($uuid === '') json_out(['ok' => false, 'error' => 'Missing uuid'], 400);
             $now = utc_now();
             $conn->query("UPDATE receivables SET deleted_at = '{$now}', updated_at = '{$now}', sync_status = 'pending' WHERE uuid = '{$uuid}'");
+            json_out(['ok' => true]);
+
+        case 'save_payable':
+            $payee = trim((string)($input['payee_name'] ?? ''));
+            $expected = round((float)($input['expected_amount'] ?? 0), 2);
+            if ($payee === '' || $expected <= 0) json_out(['ok' => false, 'error' => 'Payee and amount are required'], 400);
+
+            $ep = db_esc($conn, $payee);
+            $catUuid = !empty($input['category_uuid']) ? "'" . db_esc($conn, $input['category_uuid']) . "'" : 'NULL';
+            $dueDate = !empty($input['due_date']) ? "'" . db_esc($conn, $input['due_date']) . "'" : 'NULL';
+            $notes = db_esc($conn, $input['notes'] ?? '');
+            $now = utc_now();
+            $uuid = !empty($input['uuid']) ? db_esc($conn, $input['uuid']) : '';
+
+            if ($uuid !== '') {
+                $conn->query("UPDATE payables SET payee_name='{$ep}', category_uuid={$catUuid}, expected_amount={$expected}, due_date={$dueDate}, notes='{$notes}', updated_at='{$now}', sync_status='pending' WHERE uuid='{$uuid}'");
+                recalc_payable($conn, $uuid);
+            } else {
+                $uuid = generate_uuid();
+                $conn->query("INSERT INTO payables (uuid, payee_name, category_uuid, expected_amount, paid_amount, due_date, status, notes, created_at, updated_at, sync_status)
+                              VALUES ('{$uuid}', '{$ep}', {$catUuid}, {$expected}, 0, {$dueDate}, 'pending', '{$notes}', '{$now}', '{$now}', 'pending')");
+            }
+            json_out(['ok' => true, 'uuid' => $uuid]);
+
+        case 'pay_payable':
+            $payUuid = db_esc($conn, $input['payable_uuid'] ?? '');
+            $amount  = round((float)($input['amount'] ?? 0), 2);
+            if ($payUuid === '' || $amount <= 0) json_out(['ok' => false, 'error' => 'Invalid payable or amount'], 400);
+
+            $payRes = $conn->query("SELECT * FROM payables WHERE uuid = '{$payUuid}' AND deleted_at IS NULL LIMIT 1");
+            $pay = $payRes ? $payRes->fetch_assoc() : null;
+            if (!$pay) json_out(['ok' => false, 'error' => 'Payable not found'], 404);
+
+            $walletUuid = db_esc($conn, $input['wallet_uuid'] ?? 'w-cash-default');
+            $txDate     = db_esc($conn, !empty($input['tx_date']) ? $input['tx_date'] : date('Y-m-d'));
+            $noteText   = trim((string)($input['notes'] ?? ''));
+            $finalNote  = db_esc($conn, $noteText !== '' ? $noteText : ('Paid to ' . $pay['payee_name']));
+            $catUuid    = !empty($pay['category_uuid']) ? "'" . db_esc($conn, $pay['category_uuid']) . "'" : "'cat-misc'";
+            $now        = utc_now();
+            $txUuid     = generate_uuid();
+
+            $conn->begin_transaction();
+            try {
+                $wRes = $conn->query("SELECT name, opening_balance FROM wallets WHERE uuid='{$walletUuid}' AND deleted_at IS NULL LIMIT 1");
+                $wRow = $wRes ? $wRes->fetch_assoc() : null;
+                if (!$wRow) {
+                    $conn->rollback();
+                    json_out(['ok' => false, 'error' => 'Wallet not found'], 400);
+                }
+                $balRow = $conn->query("SELECT COALESCE(SUM(CASE WHEN tx_type='income' THEN amount ELSE 0 END), 0) - COALESCE(SUM(CASE WHEN tx_type='expense' THEN amount ELSE 0 END), 0) AS net FROM transactions WHERE wallet_uuid='{$walletUuid}' AND deleted_at IS NULL")->fetch_assoc();
+                $avail = round((float)$wRow['opening_balance'] + (float)($balRow['net'] ?? 0), 2);
+                if ($avail < $amount) {
+                    $conn->rollback();
+                    json_out(['ok' => false, 'error' => "Insufficient balance in {$wRow['name']} (Available: {$avail})"], 400);
+                }
+
+                $conn->query("INSERT INTO transactions (uuid, tx_type, amount, wallet_uuid, source_uuid, category_uuid, receivable_uuid, payable_uuid, tx_date, notes, created_at, updated_at, sync_status)
+                              VALUES ('{$txUuid}', 'expense', {$amount}, '{$walletUuid}', NULL, {$catUuid}, NULL, '{$payUuid}', '{$txDate}', '{$finalNote}', '{$now}', '{$now}', 'pending')");
+                recalc_payable($conn, $payUuid);
+                $conn->commit();
+            } catch (Throwable $e) {
+                $conn->rollback();
+                throw $e;
+            }
+            json_out(['ok' => true, 'tx_uuid' => $txUuid]);
+
+        case 'delete_payable':
+            $uuid = db_esc($conn, $input['uuid'] ?? '');
+            if ($uuid === '') json_out(['ok' => false, 'error' => 'Missing uuid'], 400);
+            $now = utc_now();
+            $conn->query("UPDATE payables SET deleted_at = '{$now}', updated_at = '{$now}', sync_status = 'pending' WHERE uuid = '{$uuid}'");
             json_out(['ok' => true]);
 
         case 'list_ledger':
@@ -414,6 +528,12 @@ try {
                 FROM receivables WHERE deleted_at IS NULL
             ")->fetch_assoc();
 
+            $payRow = $conn->query("
+                SELECT COALESCE(SUM(expected_amount), 0) AS total_expected,
+                       COALESCE(SUM(paid_amount), 0) AS total_paid
+                FROM payables WHERE deleted_at IS NULL
+            ")->fetch_assoc();
+
             json_out([
                 'ok' => true,
                 'from_date' => $from,
@@ -424,6 +544,11 @@ try {
                     'expected' => round((float)($recRow['total_expected'] ?? 0), 2),
                     'received' => round((float)($recRow['total_received'] ?? 0), 2),
                     'remaining' => max(0, round((float)($recRow['total_expected'] ?? 0) - (float)($recRow['total_received'] ?? 0), 2)),
+                ],
+                'payables_summary' => [
+                    'expected' => round((float)($payRow['total_expected'] ?? 0), 2),
+                    'paid' => round((float)($payRow['total_paid'] ?? 0), 2),
+                    'remaining' => max(0, round((float)($payRow['total_expected'] ?? 0) - (float)($payRow['total_paid'] ?? 0), 2)),
                 ],
             ]);
 

@@ -6,6 +6,7 @@ const state = {
     data: null,
     ledgerFilter: { type: 'all', source_type: 'all', wallet_uuid: '', from_date: '', to_date: '', q: '' },
     recFilter: 'open',
+    dueMode: 'in',
     reportRange: {
         from: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10),
         to: new Date().toISOString().slice(0, 10)
@@ -18,19 +19,19 @@ const state = {
 
 const I18N = {
     en: {
-        nav_home: 'Home', nav_ledger: 'Ledger', nav_add: 'Add', nav_receivables: 'Due In', nav_reports: 'Reports',
+        nav_home: 'Home', nav_ledger: 'Ledger', nav_add: 'Add', nav_receivables: 'Udhar', nav_reports: 'Reports',
         net_balance: 'Net Balance', month_income: 'Month Income', month_expense: 'Month Expense',
-        salary: 'Salary', other: 'Other', pending_in: 'Expected / Due In',
-        quick_expense: 'Expense', quick_income: 'Income', quick_due: 'Due In',
-        recent_activity: 'Recent Activity', view_all: 'View All', receive: 'Receive',
+        salary: 'Salary', other: 'Other', pending_in: 'Due In (Receivables)', pending_out: 'Due Out (Udhar)',
+        quick_expense: 'Expense', quick_income: 'Income', quick_due: 'Due In', quick_due_out: 'Due Out',
+        recent_activity: 'Recent Activity', view_all: 'View All', receive: 'Receive', pay: 'Pay',
         enter_pin: 'Enter PIN', settings: 'Settings & Sync',
     },
     ur: {
-        nav_home: 'ہوم', nav_ledger: 'کھاتہ', nav_add: 'اندراج', nav_receivables: 'آنے والے', nav_reports: 'رپورٹس',
+        nav_home: 'ہوم', nav_ledger: 'کھاتہ', nav_add: 'اندراج', nav_receivables: 'ادھار', nav_reports: 'رپورٹس',
         net_balance: 'موجودہ بیلنس', month_income: 'ماہانہ آمدنی', month_expense: 'ماہانہ اخراجات',
-        salary: 'تنخواہ', other: 'دیگر', pending_in: 'آنے والے پیسے',
-        quick_expense: 'خرچ', quick_income: 'آمدنی', quick_due: 'آنے والے',
-        recent_activity: 'حالیہ لین دین', view_all: 'سب دیکھیں', receive: 'وصول کریں',
+        salary: 'تنخواہ', other: 'دیگر', pending_in: 'آنے والے پیسے', pending_out: 'دینے والے (ادھار)',
+        quick_expense: 'خرچ', quick_income: 'آمدنی', quick_due: 'آنے والے', quick_due_out: 'دینے والے',
+        recent_activity: 'حالیہ لین دین', view_all: 'سب دیکھیں', receive: 'وصول کریں', pay: 'ادا کریں',
         enter_pin: 'پن کوڈ درج کریں', settings: 'سیٹنگز اور کلاؤڈ',
     }
 };
@@ -221,6 +222,7 @@ function renderHome() {
     const s = state.data.summary;
     const wallets = state.data.wallets || [];
     const pendingRecs = (state.data.receivables || []).filter(r => r.status !== 'settled').slice(0, 3);
+    const pendingPays = (state.data.payables || []).filter(p => p.status !== 'settled').slice(0, 3);
     const recent = (state.data.recent_transactions || []).slice(0, 8);
 
     const view = document.getElementById('app-view');
@@ -258,7 +260,7 @@ function renderHome() {
             `).join('')}
         </div>
 
-        <div class="quick-actions">
+        <div class="quick-actions" style="grid-template-columns: repeat(4, 1fr);">
             <div class="qa-tile" onclick="openQuickAddModal('expense')">
                 <div class="qa-icon" style="background:var(--maroon-soft);color:var(--red);">−</div>
                 ${t('quick_expense')}
@@ -268,15 +270,19 @@ function renderHome() {
                 ${t('quick_income')}
             </div>
             <div class="qa-tile" onclick="openQuickAddModal('receivable')">
-                <div class="qa-icon" style="background:var(--gold-soft);color:#92400E;">₨</div>
+                <div class="qa-icon" style="background:var(--gold-soft);color:#92400E;">↓</div>
                 ${t('quick_due')}
+            </div>
+            <div class="qa-tile" onclick="openQuickAddModal('payable')">
+                <div class="qa-icon" style="background:var(--maroon-soft);color:var(--maroon);">↑</div>
+                ${t('quick_due_out')}
             </div>
         </div>
 
         ${pendingRecs.length ? `
             <div class="section-head">
                 <h3>${t('pending_in')} (${fmtMoney(s.pending_receivables)})</h3>
-                <button class="link-btn" onclick="setRoute('receivables')">${t('view_all')}</button>
+                <button class="link-btn" onclick="state.dueMode='in';setRoute('receivables')">${t('view_all')}</button>
             </div>
             <div class="list-stack">
                 ${pendingRecs.map(r => `
@@ -288,6 +294,27 @@ function renderHome() {
                         <div class="lc-right">
                             <div class="amt-green">${fmtMoney(r.remaining_amount)}</div>
                             <span class="badge badge-${r.status}">${t('receive')}</span>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        ` : ''}
+
+        ${pendingPays.length ? `
+            <div class="section-head">
+                <h3>${t('pending_out')} (${fmtMoney(s.pending_payables || 0)})</h3>
+                <button class="link-btn" onclick="state.dueMode='out';setRoute('receivables')">${t('view_all')}</button>
+            </div>
+            <div class="list-stack">
+                ${pendingPays.map(p => `
+                    <div class="list-card" onclick="openPayPayableModal('${p.uuid}')">
+                        <div class="lc-main">
+                            <div class="lc-title">${esc(p.payee_name)}</div>
+                            <div class="lc-sub">${p.due_date ? 'Due: ' + esc(p.due_date) : 'No due date'} · Paid ${fmtMoney(p.paid_amount)} / ${fmtMoney(p.expected_amount)}</div>
+                        </div>
+                        <div class="lc-right">
+                            <div class="amt-red">${fmtMoney(p.remaining_amount)}</div>
+                            <span class="badge badge-${p.status}">${t('pay')}</span>
                         </div>
                     </div>
                 `).join('')}
@@ -370,9 +397,10 @@ function setLedgerFilter(type, sourceType) {
     renderLedger();
 }
 
-/* 3. RECEIVABLES */
+/* 3. RECEIVABLES & PAYABLES (UDHAR) */
 function renderReceivables() {
-    const all = state.data.receivables || [];
+    const isOut = state.dueMode === 'out';
+    const all = isOut ? (state.data.payables || []) : (state.data.receivables || []);
     const filtered = all.filter(r => {
         if (state.recFilter === 'open') return r.status !== 'settled';
         if (state.recFilter === 'settled') return r.status === 'settled';
@@ -380,32 +408,41 @@ function renderReceivables() {
     });
 
     document.getElementById('app-view').innerHTML = `
+        <div class="seg-tabs" style="grid-template-columns: 1fr 1fr; margin-bottom: 10px;">
+            <button type="button" class="seg-tab ${!isOut ? 'active' : ''}" onclick="state.dueMode='in';renderReceivables()">Due In (Aane Wale)</button>
+            <button type="button" class="seg-tab ${isOut ? 'active' : ''}" onclick="state.dueMode='out';renderReceivables()">Due Out (Udhar / Dene)</button>
+        </div>
         <div class="pill-row">
             <button class="cat-pill ${state.recFilter === 'open' ? 'active' : ''}" onclick="state.recFilter='open';renderReceivables()">Pending / Partial</button>
             <button class="cat-pill ${state.recFilter === 'settled' ? 'active' : ''}" onclick="state.recFilter='settled';renderReceivables()">Settled</button>
             <button class="cat-pill ${state.recFilter === 'all' ? 'active' : ''}" onclick="state.recFilter='all';renderReceivables()">All</button>
         </div>
-        <button class="btn btn-primary btn-lg" style="margin-bottom:12px;" onclick="openQuickAddModal('receivable')">+ Add Expected Income / Receivable</button>
+        <button class="btn ${isOut ? 'btn-maroon' : 'btn-primary'} btn-lg" style="margin-bottom:12px;" onclick="openQuickAddModal('${isOut ? 'payable' : 'receivable'}')">
+            ${isOut ? '+ Add Due Out (Udhar Taken)' : '+ Add Due In (Expected Income)'}
+        </button>
         <div class="list-stack">
             ${filtered.length ? filtered.map(r => {
-                const pct = r.expected_amount > 0 ? Math.min(100, Math.round((r.received_amount / r.expected_amount) * 100)) : 0;
+                const paidAmt = isOut ? r.paid_amount : r.received_amount;
+                const pct = r.expected_amount > 0 ? Math.min(100, Math.round((paidAmt / r.expected_amount) * 100)) : 0;
+                const name = isOut ? r.payee_name : r.payer_name;
+                const subLabel = isOut ? (r.category_name || 'Udhar') : (r.source_name || 'Income');
                 return `
-                    <div class="list-card" style="flex-direction:column;align-items:stretch;" onclick="openReceivableDetail('${r.uuid}')">
+                    <div class="list-card" style="flex-direction:column;align-items:stretch;" onclick="${isOut ? `openPayableDetail('${r.uuid}')` : `openReceivableDetail('${r.uuid}')`}">
                         <div style="display:flex;justify-content:space-between;align-items:center;">
                             <div>
-                                <div class="lc-title">${esc(r.payer_name)}</div>
-                                <div class="lc-sub">${esc(r.source_name || 'Income')} ${r.due_date ? '· Due ' + esc(r.due_date) : ''}</div>
+                                <div class="lc-title">${esc(name)}</div>
+                                <div class="lc-sub">${esc(subLabel)} ${r.due_date ? '· Due ' + esc(r.due_date) : ''}</div>
                             </div>
                             <span class="badge badge-${r.status}">${esc(r.status.toUpperCase())}</span>
                         </div>
                         <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-top:6px;">
-                            <span>Received: <strong>${fmtMoney(r.received_amount)}</strong> / ${fmtMoney(r.expected_amount)}</span>
-                            <span style="color:var(--green-primary);font-weight:800;">Remaining: ${fmtMoney(r.remaining_amount)}</span>
+                            <span>${isOut ? 'Paid' : 'Received'}: <strong>${fmtMoney(paidAmt)}</strong> / ${fmtMoney(r.expected_amount)}</span>
+                            <span style="color:${isOut ? 'var(--red)' : 'var(--green-primary)'};font-weight:800;">Remaining: ${fmtMoney(r.remaining_amount)}</span>
                         </div>
-                        <div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>
+                        <div class="prog-track"><div class="prog-fill" style="width:${pct}%;${isOut ? 'background:var(--maroon);' : ''}"></div></div>
                     </div>
                 `;
-            }).join('') : '<div class="list-card"><div class="lc-sub">No receivables in this view.</div></div>'}
+            }).join('') : `<div class="list-card"><div class="lc-sub">No ${isOut ? 'payables (Due Out)' : 'receivables (Due In)'} in this view.</div></div>`}
         </div>
     `;
 }
@@ -475,13 +512,20 @@ async function renderReports() {
                 }).join('') || '<div class="list-card"><div class="lc-sub">No expenses in this period.</div></div>'}
             </div>
 
-            <div class="section-head"><h3>Receivables Overview</h3></div>
-            <div class="list-card">
+            <div class="section-head"><h3>Due In &amp; Due Out (Udhar)</h3></div>
+            <div class="list-card" style="margin-bottom:8px;">
                 <div class="lc-main">
-                    <div class="lc-title">Expected: ${fmtMoney(rep.receivables_summary.expected)}</div>
+                    <div class="lc-title">Due In (Receivables): ${fmtMoney(rep.receivables_summary.expected)}</div>
                     <div class="lc-sub">Received: ${fmtMoney(rep.receivables_summary.received)}</div>
                 </div>
                 <div class="lc-right"><div class="amt-green">Due: ${fmtMoney(rep.receivables_summary.remaining)}</div></div>
+            </div>
+            <div class="list-card">
+                <div class="lc-main">
+                    <div class="lc-title">Due Out (Payables): ${fmtMoney(rep.payables_summary?.expected || 0)}</div>
+                    <div class="lc-sub">Paid: ${fmtMoney(rep.payables_summary?.paid || 0)}</div>
+                </div>
+                <div class="lc-right"><div class="amt-red">Owed: ${fmtMoney(rep.payables_summary?.remaining || 0)}</div></div>
             </div>
 
             <div class="btn-row-2" style="margin-top:16px;">
@@ -594,12 +638,28 @@ function openQuickAddModal(mode = 'expense') {
     const today = new Date().toISOString().slice(0, 10);
 
     const tabsHtml = `
-        <div class="seg-tabs">
+        <div class="seg-tabs seg-tabs-4">
             <button type="button" class="seg-tab ${mode === 'expense' ? 'active' : ''}" onclick="openQuickAddModal('expense')">Expense</button>
             <button type="button" class="seg-tab ${mode === 'income' ? 'active' : ''}" onclick="openQuickAddModal('income')">Income</button>
             <button type="button" class="seg-tab ${mode === 'receivable' ? 'active' : ''}" onclick="openQuickAddModal('receivable')">Due In</button>
+            <button type="button" class="seg-tab ${mode === 'payable' ? 'active' : ''}" onclick="openQuickAddModal('payable')">Due Out</button>
         </div>
     `;
+
+    if (mode === 'payable') {
+        openModal('Add Due Out (Udhar / Owed)', `
+            ${tabsHtml}
+            <div class="form-group"><label class="form-label">To Whom (Person / Shop)</label><input id="qp-payee" class="form-control" placeholder="e.g. Ali / Shopkeeper"></div>
+            <div class="form-group"><label class="form-label">Amount Owed</label><input id="qp-amount" type="number" step="0.01" inputmode="decimal" class="form-control amount-big" placeholder="0" autofocus></div>
+            <div class="form-group"><label class="form-label">Category</label>
+                <select id="qp-cat" class="form-control">${cats.map(c => `<option value="${c.uuid}">${esc(c.name)}</option>`).join('')}</select>
+            </div>
+            <div class="form-group"><label class="form-label">Due Date</label><input id="qp-date" type="date" class="form-control" value="${today}"></div>
+            <div class="form-group"><label class="form-label">Notes</label><input id="qp-notes" class="form-control" placeholder="Optional note"></div>
+            <button class="btn btn-maroon btn-lg" onclick="submitQuickPayable()">Save Due Out (Udhar)</button>
+        `);
+        return;
+    }
 
     if (mode === 'receivable') {
         openModal('Add Expected Money (Due In)', `
@@ -820,6 +880,121 @@ async function deleteReceivable(uuid) {
     if (!confirm('Delete this receivable?')) return;
     try {
         await api('delete_receivable', { uuid });
+        closeModal();
+        showToast('Deleted');
+        await bootstrap();
+        backgroundSync();
+    } catch (e) { showToast(e.message); }
+}
+
+async function submitQuickPayable() {
+    try {
+        await api('save_payable', {
+            payee_name: document.getElementById('qp-payee').value,
+            expected_amount: parseFloat(document.getElementById('qp-amount').value),
+            category_uuid: document.getElementById('qp-cat').value,
+            due_date: document.getElementById('qp-date').value,
+            notes: document.getElementById('qp-notes').value,
+        });
+        closeModal();
+        showToast('Due Out saved!');
+        await bootstrap();
+        backgroundSync();
+    } catch (e) { showToast(e.message); }
+}
+
+function openPayableDetail(uuid) {
+    const p = (state.data.payables || []).find(x => x.uuid === uuid);
+    if (!p) return;
+    openModal(p.payee_name, `
+        <div class="list-card" style="margin-bottom:12px;">
+            <div class="lc-main">
+                <div class="lc-title">Total Owed: ${fmtMoney(p.expected_amount)}</div>
+                <div class="lc-sub">Paid: ${fmtMoney(p.paid_amount)} · Due: ${esc(p.due_date || 'N/A')}</div>
+            </div>
+            <div class="lc-right"><div class="amt-red">${fmtMoney(p.remaining_amount)}</div><div class="lc-sub">Remaining</div></div>
+        </div>
+        ${p.notes ? `<p style="font-size:13px;color:var(--text-muted);">${esc(p.notes)}</p>` : ''}
+        <div class="btn-row-2" style="margin-bottom:8px;">
+            ${p.status !== 'settled' ? `<button class="btn btn-primary" onclick="openPayPayableModal('${p.uuid}')">Pay Udhar</button>` : '<div></div>'}
+            <button class="btn btn-soft" onclick="openEditPayableModal('${p.uuid}')">Edit</button>
+        </div>
+        <button class="btn btn-maroon btn-lg" onclick="deletePayable('${p.uuid}')">Delete</button>
+    `);
+}
+
+function openPayPayableModal(uuid) {
+    const p = (state.data.payables || []).find(x => x.uuid === uuid);
+    if (!p) return;
+    const wallets = state.data.wallets || [];
+    const today = new Date().toISOString().slice(0, 10);
+    openModal(`Pay ${p.payee_name}`, `
+        <div class="lc-sub" style="margin-bottom:10px;">Remaining owed: <strong>${fmtMoney(p.remaining_amount)}</strong></div>
+        <div class="form-group"><label class="form-label">Amount to Pay</label><input id="pp-amount" type="number" step="0.01" class="form-control amount-big" value="${p.remaining_amount}"></div>
+        <div class="btn-row-2">
+            <div class="form-group"><label class="form-label">Pay from Account</label>
+                <select id="pp-wallet" class="form-control">${wallets.map(w => `<option value="${w.uuid}">${esc(w.name)} (${fmtMoney(w.balance)})</option>`).join('')}</select>
+            </div>
+            <div class="form-group"><label class="form-label">Date</label><input id="pp-date" type="date" class="form-control" value="${today}"></div>
+        </div>
+        <div class="form-group"><label class="form-label">Note</label><input id="pp-notes" class="form-control" placeholder="Partial / full payment"></div>
+        <button class="btn btn-maroon btn-lg" onclick="submitPayPayable('${p.uuid}')">Confirm Payment &amp; Deduct</button>
+    `);
+}
+
+async function submitPayPayable(payUuid) {
+    try {
+        await api('pay_payable', {
+            payable_uuid: payUuid,
+            amount: parseFloat(document.getElementById('pp-amount').value),
+            wallet_uuid: document.getElementById('pp-wallet').value,
+            tx_date: document.getElementById('pp-date').value,
+            notes: document.getElementById('pp-notes').value,
+        });
+        closeModal();
+        showToast('Payment recorded in ledger!');
+        await bootstrap();
+        backgroundSync();
+    } catch (e) { showToast(e.message); }
+}
+
+function openEditPayableModal(uuid) {
+    const p = (state.data.payables || []).find(x => x.uuid === uuid);
+    if (!p) return;
+    const cats = state.data.expense_categories || [];
+    openModal('Edit Due Out (Udhar)', `
+        <div class="form-group"><label class="form-label">To Whom (Person / Shop)</label><input id="ep-payee" class="form-control" value="${esc(p.payee_name)}"></div>
+        <div class="form-group"><label class="form-label">Amount Owed</label><input id="ep-amount" type="number" step="0.01" inputmode="decimal" class="form-control amount-big" value="${p.expected_amount}"></div>
+        <div class="form-group"><label class="form-label">Category</label>
+            <select id="ep-cat" class="form-control">${cats.map(c => `<option value="${c.uuid}" ${p.category_uuid === c.uuid ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        </div>
+        <div class="form-group"><label class="form-label">Due Date</label><input id="ep-date" type="date" class="form-control" value="${esc(p.due_date || '')}"></div>
+        <div class="form-group"><label class="form-label">Notes</label><input id="ep-notes" class="form-control" value="${esc(p.notes || '')}"></div>
+        <button class="btn btn-primary btn-lg" onclick="submitEditPayable('${p.uuid}')">Update Due Out</button>
+    `);
+}
+
+async function submitEditPayable(uuid) {
+    try {
+        await api('save_payable', {
+            uuid,
+            payee_name: document.getElementById('ep-payee').value,
+            expected_amount: parseFloat(document.getElementById('ep-amount').value),
+            category_uuid: document.getElementById('ep-cat').value,
+            due_date: document.getElementById('ep-date').value,
+            notes: document.getElementById('ep-notes').value,
+        });
+        closeModal();
+        showToast('Updated!');
+        await bootstrap();
+        backgroundSync();
+    } catch (e) { showToast(e.message); }
+}
+
+async function deletePayable(uuid) {
+    if (!confirm('Delete this Due Out entry?')) return;
+    try {
+        await api('delete_payable', { uuid });
         closeModal();
         showToast('Deleted');
         await bootstrap();

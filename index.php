@@ -95,7 +95,7 @@
         </button>
         <button type="button" class="nav-item" data-tab="receivables" onclick="setRoute('receivables')">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1v22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-            <span data-i18n="nav_receivables">Due In</span>
+            <span data-i18n="nav_receivables">Udhar</span>
         </button>
         <button type="button" class="nav-item" data-tab="reports" onclick="setRoute('reports')">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>

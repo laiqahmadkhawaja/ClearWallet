@@ -259,6 +259,7 @@ html, body {
 .modal-body { padding: 16px 18px 24px; overflow-y: auto; }
 
 .seg-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; background: var(--bg); padding: 4px; border-radius: 12px; margin-bottom: 14px; }
+.seg-tabs-4 { grid-template-columns: repeat(4, 1fr); }
 .seg-tab { border: none; background: transparent; padding: 9px 6px; border-radius: 9px; font-weight: 700; font-size: 13px; color: var(--text-muted); cursor: pointer; }
 .seg-tab.active { background: var(--card); color: var(--green-primary); box-shadow: 0 2px 6px rgba(0,0,0,0.06); }
 

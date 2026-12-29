@@ -17,99 +17,137 @@ function ensure_schema($conn, string $driver): void {
         $hasSettings = $res && $res->num_rows > 0;
     }
 
-    if ($hasSettings) {
-        return;
+    if (!$hasSettings) {
+        $idCol = $driver === 'sqlite'
+            ? 'INTEGER PRIMARY KEY AUTOINCREMENT'
+            : 'INT AUTO_INCREMENT PRIMARY KEY';
+        $tblSuffix = $driver === 'sqlite' ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+
+        $queries = [
+            "CREATE TABLE IF NOT EXISTS app_settings (
+                setting_key VARCHAR(100) PRIMARY KEY,
+                setting_value TEXT,
+                updated_at VARCHAR(30) NOT NULL
+            ){$tblSuffix}",
+
+            "CREATE TABLE IF NOT EXISTS wallets (
+                id {$idCol},
+                uuid VARCHAR(64) NOT NULL UNIQUE,
+                name VARCHAR(120) NOT NULL,
+                wallet_type VARCHAR(40) NOT NULL DEFAULT 'cash',
+                opening_balance DECIMAL(14,2) NOT NULL DEFAULT 0,
+                is_default TINYINT(1) NOT NULL DEFAULT 0,
+                updated_at VARCHAR(30) NOT NULL,
+                deleted_at VARCHAR(30) NULL,
+                sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
+            ){$tblSuffix}",
+
+            "CREATE TABLE IF NOT EXISTS income_sources (
+                id {$idCol},
+                uuid VARCHAR(64) NOT NULL UNIQUE,
+                name VARCHAR(120) NOT NULL,
+                source_type VARCHAR(30) NOT NULL DEFAULT 'other',
+                default_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+                color VARCHAR(20) NOT NULL DEFAULT '#134632',
+                updated_at VARCHAR(30) NOT NULL,
+                deleted_at VARCHAR(30) NULL,
+                sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
+            ){$tblSuffix}",
+
+            "CREATE TABLE IF NOT EXISTS expense_categories (
+                id {$idCol},
+                uuid VARCHAR(64) NOT NULL UNIQUE,
+                name VARCHAR(120) NOT NULL,
+                icon VARCHAR(40) NOT NULL DEFAULT 'tag',
+                color VARCHAR(20) NOT NULL DEFAULT '#C62828',
+                monthly_budget DECIMAL(14,2) NOT NULL DEFAULT 0,
+                updated_at VARCHAR(30) NOT NULL,
+                deleted_at VARCHAR(30) NULL,
+                sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
+            ){$tblSuffix}",
+
+            "CREATE TABLE IF NOT EXISTS receivables (
+                id {$idCol},
+                uuid VARCHAR(64) NOT NULL UNIQUE,
+                payer_name VARCHAR(160) NOT NULL,
+                source_uuid VARCHAR(64) NULL,
+                expected_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+                received_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+                due_date VARCHAR(20) NULL,
+                status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                notes TEXT NULL,
+                created_at VARCHAR(30) NOT NULL,
+                updated_at VARCHAR(30) NOT NULL,
+                deleted_at VARCHAR(30) NULL,
+                sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
+            ){$tblSuffix}",
+
+            "CREATE TABLE IF NOT EXISTS transactions (
+                id {$idCol},
+                uuid VARCHAR(64) NOT NULL UNIQUE,
+                tx_type VARCHAR(20) NOT NULL,
+                amount DECIMAL(14,2) NOT NULL,
+                wallet_uuid VARCHAR(64) NOT NULL,
+                source_uuid VARCHAR(64) NULL,
+                category_uuid VARCHAR(64) NULL,
+                receivable_uuid VARCHAR(64) NULL,
+                payable_uuid VARCHAR(64) NULL,
+                tx_date VARCHAR(20) NOT NULL,
+                notes TEXT NULL,
+                created_at VARCHAR(30) NOT NULL,
+                updated_at VARCHAR(30) NOT NULL,
+                deleted_at VARCHAR(30) NULL,
+                sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
+            ){$tblSuffix}",
+        ];
+
+        foreach ($queries as $sql) {
+            if (!$conn->query($sql)) {
+                throw new RuntimeException('Schema error: ' . $conn->error);
+            }
+        }
+
+        seed_defaults($conn);
     }
 
+    ensure_payables_upgrade($conn, $driver);
+}
+
+function ensure_payables_upgrade($conn, string $driver): void {
     $idCol = $driver === 'sqlite'
         ? 'INTEGER PRIMARY KEY AUTOINCREMENT'
         : 'INT AUTO_INCREMENT PRIMARY KEY';
     $tblSuffix = $driver === 'sqlite' ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
 
-    $queries = [
-        "CREATE TABLE IF NOT EXISTS app_settings (
-            setting_key VARCHAR(100) PRIMARY KEY,
-            setting_value TEXT,
-            updated_at VARCHAR(30) NOT NULL
-        ){$tblSuffix}",
+    $conn->query("CREATE TABLE IF NOT EXISTS payables (
+        id {$idCol},
+        uuid VARCHAR(64) NOT NULL UNIQUE,
+        payee_name VARCHAR(160) NOT NULL,
+        category_uuid VARCHAR(64) NULL,
+        expected_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+        paid_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+        due_date VARCHAR(20) NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'pending',
+        notes TEXT NULL,
+        created_at VARCHAR(30) NOT NULL,
+        updated_at VARCHAR(30) NOT NULL,
+        deleted_at VARCHAR(30) NULL,
+        sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
+    ){$tblSuffix}");
 
-        "CREATE TABLE IF NOT EXISTS wallets (
-            id {$idCol},
-            uuid VARCHAR(64) NOT NULL UNIQUE,
-            name VARCHAR(120) NOT NULL,
-            wallet_type VARCHAR(40) NOT NULL DEFAULT 'cash',
-            opening_balance DECIMAL(14,2) NOT NULL DEFAULT 0,
-            is_default TINYINT(1) NOT NULL DEFAULT 0,
-            updated_at VARCHAR(30) NOT NULL,
-            deleted_at VARCHAR(30) NULL,
-            sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
-        ){$tblSuffix}",
-
-        "CREATE TABLE IF NOT EXISTS income_sources (
-            id {$idCol},
-            uuid VARCHAR(64) NOT NULL UNIQUE,
-            name VARCHAR(120) NOT NULL,
-            source_type VARCHAR(30) NOT NULL DEFAULT 'other',
-            default_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
-            color VARCHAR(20) NOT NULL DEFAULT '#134632',
-            updated_at VARCHAR(30) NOT NULL,
-            deleted_at VARCHAR(30) NULL,
-            sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
-        ){$tblSuffix}",
-
-        "CREATE TABLE IF NOT EXISTS expense_categories (
-            id {$idCol},
-            uuid VARCHAR(64) NOT NULL UNIQUE,
-            name VARCHAR(120) NOT NULL,
-            icon VARCHAR(40) NOT NULL DEFAULT 'tag',
-            color VARCHAR(20) NOT NULL DEFAULT '#C62828',
-            monthly_budget DECIMAL(14,2) NOT NULL DEFAULT 0,
-            updated_at VARCHAR(30) NOT NULL,
-            deleted_at VARCHAR(30) NULL,
-            sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
-        ){$tblSuffix}",
-
-        "CREATE TABLE IF NOT EXISTS receivables (
-            id {$idCol},
-            uuid VARCHAR(64) NOT NULL UNIQUE,
-            payer_name VARCHAR(160) NOT NULL,
-            source_uuid VARCHAR(64) NULL,
-            expected_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
-            received_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
-            due_date VARCHAR(20) NULL,
-            status VARCHAR(20) NOT NULL DEFAULT 'pending',
-            notes TEXT NULL,
-            created_at VARCHAR(30) NOT NULL,
-            updated_at VARCHAR(30) NOT NULL,
-            deleted_at VARCHAR(30) NULL,
-            sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
-        ){$tblSuffix}",
-
-        "CREATE TABLE IF NOT EXISTS transactions (
-            id {$idCol},
-            uuid VARCHAR(64) NOT NULL UNIQUE,
-            tx_type VARCHAR(20) NOT NULL,
-            amount DECIMAL(14,2) NOT NULL,
-            wallet_uuid VARCHAR(64) NOT NULL,
-            source_uuid VARCHAR(64) NULL,
-            category_uuid VARCHAR(64) NULL,
-            receivable_uuid VARCHAR(64) NULL,
-            tx_date VARCHAR(20) NOT NULL,
-            notes TEXT NULL,
-            created_at VARCHAR(30) NOT NULL,
-            updated_at VARCHAR(30) NOT NULL,
-            deleted_at VARCHAR(30) NULL,
-            sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
-        ){$tblSuffix}",
-    ];
-
-    foreach ($queries as $sql) {
-        if (!$conn->query($sql)) {
-            throw new RuntimeException('Schema error: ' . $conn->error);
+    $hasPayCol = false;
+    if ($driver === 'sqlite') {
+        $cols = $conn->query("PRAGMA table_info(transactions)");
+        while ($cols && ($c = $cols->fetch_assoc())) {
+            if (($c['name'] ?? '') === 'payable_uuid') { $hasPayCol = true; break; }
         }
+    } else {
+        $cols = $conn->query("SHOW COLUMNS FROM transactions LIKE 'payable_uuid'");
+        $hasPayCol = $cols && $cols->num_rows > 0;
     }
-
-    seed_defaults($conn);
+    if (!$hasPayCol) {
+        $conn->query("ALTER TABLE transactions ADD COLUMN payable_uuid VARCHAR(64) NULL");
+    }
 }
 
 function seed_defaults($conn): void {
