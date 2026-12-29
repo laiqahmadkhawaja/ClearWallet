@@ -12,6 +12,7 @@ const state = {
     },
     pinEntry: '',
     unlocked: sessionStorage.getItem('cw_unlocked') === '1',
+    initialSynced: false,
 };
 
 const I18N = {
@@ -78,6 +79,11 @@ async function api(action, payload = null, params = {}) {
 async function bootstrap() {
     try {
         state.data = await api('bootstrap');
+        if (!state.initialSynced && (state.data?.settings?.cloud_sync_url || '').trim() !== '' && navigator.onLine !== false) {
+            state.initialSynced = true;
+            await syncWithCloud(true);
+            return;
+        }
         document.getElementById('top-title').textContent = state.data.settings.app_title || 'ClearWallet';
         applyLanguage();
         updateSyncBadge();
@@ -913,22 +919,25 @@ async function saveGeneralSettings() {
     } catch (e) { showToast(e.message); }
 }
 
-async function syncWithCloud() {
+async function syncWithCloud(silent = false) {
     const baseUrl = (state.data?.settings?.cloud_sync_url || '').trim().replace(/\/+$/, '');
     const token = state.data?.settings?.cloud_sync_token || '';
     if (!baseUrl) {
-        showToast('Set Cloud Server URL in Settings first');
+        if (!silent) showToast('Set Cloud Server URL in Settings first');
         return;
     }
     const syncBtn = document.getElementById('top-sync-btn');
     syncBtn.classList.add('syncing');
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), silent ? 4000 : 15000);
     try {
-        showToast('Syncing with cloud...');
+        if (!silent) showToast('Syncing with cloud...');
         const pending = await api('sync_export_pending');
         const pushRes = await fetch(`${baseUrl}/api.php?action=sync_push`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Sync-Token': token },
-            body: JSON.stringify({ tables: pending.tables })
+            body: JSON.stringify({ tables: pending.tables }),
+            signal: ctrl.signal,
         });
         const pushJson = await pushRes.json();
         if (!pushJson.ok) throw new Error(pushJson.error || 'Cloud push failed');
@@ -937,17 +946,23 @@ async function syncWithCloud() {
 
         const since = state.data.settings.last_synced_at || '1970-01-01 00:00:00';
         const pullRes = await fetch(`${baseUrl}/api.php?action=sync_pull&since=${encodeURIComponent(since)}`, {
-            headers: { 'X-Sync-Token': token }
+            headers: { 'X-Sync-Token': token },
+            signal: ctrl.signal,
         });
         const pullJson = await pullRes.json();
         if (!pullJson.ok) throw new Error(pullJson.error || 'Cloud pull failed');
 
         await api('sync_apply_pull', { tables: pullJson.tables });
-        showToast('Cloud sync complete!');
+        if (!silent) showToast('Cloud sync complete!');
         await bootstrap();
     } catch (e) {
-        showToast('Sync failed: ' + e.message);
+        if (!silent) {
+            showToast('Sync failed: ' + e.message);
+        } else {
+            await bootstrap();
+        }
     } finally {
+        clearTimeout(timer);
         syncBtn.classList.remove('syncing');
     }
 }
