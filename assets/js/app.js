@@ -13,6 +13,7 @@ const state = {
     pinEntry: '',
     unlocked: sessionStorage.getItem('cw_unlocked') === '1',
     initialSynced: false,
+    liveTimer: null,
 };
 
 const I18N = {
@@ -79,10 +80,19 @@ async function api(action, payload = null, params = {}) {
 async function bootstrap() {
     try {
         state.data = await api('bootstrap');
-        if (!state.initialSynced && (state.data?.settings?.cloud_sync_url || '').trim() !== '' && navigator.onLine !== false) {
+        const isCloudWeb = state.data.driver === 'mysql';
+        if (!isCloudWeb && !state.initialSynced && (state.data?.settings?.cloud_sync_url || '').trim() !== '' && navigator.onLine !== false) {
             state.initialSynced = true;
             await syncWithCloud(true);
             return;
+        }
+        if (isCloudWeb && !state.liveTimer) {
+            state.liveTimer = setInterval(() => {
+                const modalOpen = !document.getElementById('modal-overlay').classList.contains('hidden');
+                if (!document.hidden && !modalOpen && state.unlocked && state.route !== 'settings') {
+                    bootstrap();
+                }
+            }, 15000);
         }
         document.getElementById('top-title').textContent = state.data.settings.app_title || 'ClearWallet';
         applyLanguage();
@@ -703,6 +713,7 @@ async function updateTx(uuid, txType) {
         closeModal();
         showToast('Updated!');
         await bootstrap();
+        backgroundSync();
     } catch (e) { showToast(e.message); }
 }
 
@@ -713,6 +724,7 @@ async function deleteTx(uuid) {
         closeModal();
         showToast('Deleted');
         await bootstrap();
+        backgroundSync();
     } catch (e) { showToast(e.message); }
 }
 
@@ -811,6 +823,7 @@ async function deleteReceivable(uuid) {
         closeModal();
         showToast('Deleted');
         await bootstrap();
+        backgroundSync();
     } catch (e) { showToast(e.message); }
 }
 
@@ -971,6 +984,7 @@ async function saveGeneralSettings() {
 }
 
 function backgroundSync() {
+    if (state.data?.driver === 'mysql') return;
     if ((state.data?.settings?.cloud_sync_url || '').trim() !== '' && navigator.onLine !== false) {
         syncWithCloud(true);
     }
