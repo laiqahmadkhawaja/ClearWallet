@@ -111,6 +111,70 @@ function ensure_schema($conn, string $driver): void {
     }
 
     ensure_payables_upgrade($conn, $driver);
+    ensure_v2_upgrade($conn, $driver);
+}
+
+function ensure_column_exists($conn, string $driver, string $table, string $column, string $definition): void {
+    $hasCol = false;
+    if ($driver === 'sqlite') {
+        $cols = $conn->query("PRAGMA table_info({$table})");
+        while ($cols && ($c = $cols->fetch_assoc())) {
+            if (($c['name'] ?? '') === $column) { $hasCol = true; break; }
+        }
+    } else {
+        $cols = $conn->query("SHOW COLUMNS FROM {$table} LIKE '{$column}'");
+        $hasCol = $cols && $cols->num_rows > 0;
+    }
+    if (!$hasCol) {
+        $conn->query("ALTER TABLE {$table} ADD COLUMN {$column} {$definition}");
+    }
+}
+
+function ensure_v2_upgrade($conn, string $driver): void {
+    $idCol = $driver === 'sqlite'
+        ? 'INTEGER PRIMARY KEY AUTOINCREMENT'
+        : 'INT AUTO_INCREMENT PRIMARY KEY';
+    $tblSuffix = $driver === 'sqlite' ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+
+    $conn->query("CREATE TABLE IF NOT EXISTS parties (
+        id {$idCol},
+        uuid VARCHAR(64) NOT NULL UNIQUE,
+        name VARCHAR(160) NOT NULL,
+        phone VARCHAR(40) NULL,
+        party_type VARCHAR(30) NOT NULL DEFAULT 'person',
+        notes TEXT NULL,
+        created_at VARCHAR(30) NOT NULL,
+        updated_at VARCHAR(30) NOT NULL,
+        deleted_at VARCHAR(30) NULL,
+        sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
+    ){$tblSuffix}");
+
+    $conn->query("CREATE TABLE IF NOT EXISTS recurring_rules (
+        id {$idCol},
+        uuid VARCHAR(64) NOT NULL UNIQUE,
+        title VARCHAR(160) NOT NULL,
+        rule_type VARCHAR(20) NOT NULL,
+        post_mode VARCHAR(20) NOT NULL DEFAULT 'pending',
+        amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+        wallet_uuid VARCHAR(64) NOT NULL,
+        to_wallet_uuid VARCHAR(64) NULL,
+        source_uuid VARCHAR(64) NULL,
+        category_uuid VARCHAR(64) NULL,
+        party_uuid VARCHAR(64) NULL,
+        day_of_month INT NOT NULL DEFAULT 1,
+        is_active TINYINT(1) NOT NULL DEFAULT 1,
+        last_generated_ym VARCHAR(10) NULL,
+        last_status VARCHAR(120) NULL,
+        notes TEXT NULL,
+        created_at VARCHAR(30) NOT NULL,
+        updated_at VARCHAR(30) NOT NULL,
+        deleted_at VARCHAR(30) NULL,
+        sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
+    ){$tblSuffix}");
+
+    ensure_column_exists($conn, $driver, 'transactions', 'party_uuid', 'VARCHAR(64) NULL');
+    ensure_column_exists($conn, $driver, 'receivables', 'party_uuid', 'VARCHAR(64) NULL');
+    ensure_column_exists($conn, $driver, 'payables', 'party_uuid', 'VARCHAR(64) NULL');
 }
 
 function ensure_payables_upgrade($conn, string $driver): void {

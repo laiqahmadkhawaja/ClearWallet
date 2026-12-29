@@ -7,6 +7,8 @@ const state = {
     ledgerFilter: { type: 'all', source_type: 'all', wallet_uuid: '', from_date: '', to_date: '', q: '' },
     recFilter: 'open',
     dueMode: 'in',
+    activePartyUuid: null,
+    activePartyLedger: null,
     reportRange: {
         from: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10),
         to: new Date().toISOString().slice(0, 10)
@@ -25,6 +27,7 @@ const I18N = {
         quick_expense: 'Expense', quick_income: 'Income', quick_due: 'Due In', quick_due_out: 'Due Out',
         recent_activity: 'Recent Activity', view_all: 'View All', receive: 'Receive', pay: 'Pay',
         enter_pin: 'Enter PIN', settings: 'Settings & Sync',
+        monthly_auto: 'Monthly Auto', parties_khata: 'Parties / Khata',
     },
     ur: {
         nav_home: 'ہوم', nav_ledger: 'کھاتہ', nav_add: 'اندراج', nav_receivables: 'ادھار', nav_reports: 'رپورٹس',
@@ -33,6 +36,7 @@ const I18N = {
         quick_expense: 'خرچ', quick_income: 'آمدنی', quick_due: 'آنے والے', quick_due_out: 'دینے والے',
         recent_activity: 'حالیہ لین دین', view_all: 'سب دیکھیں', receive: 'وصول کریں', pay: 'ادا کریں',
         enter_pin: 'پن کوڈ درج کریں', settings: 'سیٹنگز اور کلاؤڈ',
+        monthly_auto: 'ماہانہ آٹو', parties_khata: 'پارٹی کھاتہ',
     }
 };
 
@@ -98,6 +102,9 @@ async function bootstrap() {
         document.getElementById('top-title').textContent = state.data.settings.app_title || 'ClearWallet';
         applyLanguage();
         updateSyncBadge();
+        if (state.data.generated_recurring_count > 0) {
+            showToast(`Auto-created ${state.data.generated_recurring_count} monthly entry(s)`);
+        }
 
         const pinHash = state.data.settings.pin_hash || '';
         document.getElementById('top-lock-btn').classList.toggle('hidden', !pinHash);
@@ -173,11 +180,17 @@ function setRoute(tab, pushHistory = true) {
     if (pushHistory && state.route !== tab) state.history.push(state.route);
     state.route = tab;
 
-    const isSub = tab === 'settings';
+    const subTitles = {
+        settings: t('settings'),
+        recurring: t('monthly_auto'),
+        parties: t('parties_khata'),
+        party_ledger: state.activePartyLedger?.party?.name || 'Party Ledger',
+    };
+    const isSub = Boolean(subTitles[tab]);
     document.getElementById('top-back-btn').classList.toggle('hidden', !isSub);
     document.getElementById('top-home-badge').classList.toggle('hidden', isSub);
     document.getElementById('top-title').textContent = isSub
-        ? t('settings')
+        ? subTitles[tab]
         : (state.data?.settings?.app_title || 'ClearWallet');
 
     document.querySelectorAll('#bottom-nav .nav-item[data-tab]').forEach(btn => {
@@ -215,6 +228,9 @@ function render() {
     else if (state.route === 'receivables') renderReceivables();
     else if (state.route === 'reports') renderReports();
     else if (state.route === 'settings') renderSettings();
+    else if (state.route === 'recurring') renderRecurring();
+    else if (state.route === 'parties') renderParties();
+    else if (state.route === 'party_ledger') renderPartyLedger();
 }
 
 /* 1. HOME */
@@ -279,6 +295,17 @@ function renderHome() {
             </div>
         </div>
 
+        <div class="btn-row-2" style="margin-bottom:14px;">
+            <button class="btn btn-soft" style="display:flex;justify-content:space-between;align-items:center;" onclick="setRoute('recurring')">
+                <span>&#128260; ${t('monthly_auto')}</span>
+                <span class="badge badge-salary">${(state.data.recurring_rules || []).filter(r => Number(r.is_active) === 1).length}</span>
+            </button>
+            <button class="btn btn-soft" style="display:flex;justify-content:space-between;align-items:center;" onclick="setRoute('parties')">
+                <span>&#128214; ${t('parties_khata')}</span>
+                <span class="badge badge-salary">${(state.data.parties || []).length}</span>
+            </button>
+        </div>
+
         ${pendingRecs.length ? `
             <div class="section-head">
                 <h3>${t('pending_in')} (${fmtMoney(s.pending_receivables)})</h3>
@@ -334,7 +361,7 @@ function renderHome() {
 function renderTxRow(tx) {
     const isInc = tx.tx_type === 'income';
     const label = isInc ? (tx.source_name || 'Income') : (tx.category_name || 'Expense');
-    const subParts = [tx.tx_date, tx.wallet_name, tx.notes].filter(Boolean);
+    const subParts = [tx.tx_date, tx.wallet_name, tx.party_name, tx.notes].filter(Boolean);
     return `
         <div class="list-card" onclick='openEditTxModal(${JSON.stringify(tx).replace(/'/g, "&#39;")})'>
             <div class="lc-main">
@@ -408,9 +435,10 @@ function renderReceivables() {
     });
 
     document.getElementById('app-view').innerHTML = `
-        <div class="seg-tabs" style="grid-template-columns: 1fr 1fr; margin-bottom: 10px;">
-            <button type="button" class="seg-tab ${!isOut ? 'active' : ''}" onclick="state.dueMode='in';renderReceivables()">Due In (Aane Wale)</button>
-            <button type="button" class="seg-tab ${isOut ? 'active' : ''}" onclick="state.dueMode='out';renderReceivables()">Due Out (Udhar / Dene)</button>
+        <div class="seg-tabs" style="grid-template-columns: 1fr 1fr 1fr; margin-bottom: 10px;">
+            <button type="button" class="seg-tab ${!isOut ? 'active' : ''}" onclick="state.dueMode='in';renderReceivables()">Due In</button>
+            <button type="button" class="seg-tab ${isOut ? 'active' : ''}" onclick="state.dueMode='out';renderReceivables()">Due Out</button>
+            <button type="button" class="seg-tab" onclick="setRoute('parties')">Khata (${(state.data.parties || []).length})</button>
         </div>
         <div class="pill-row">
             <button class="cat-pill ${state.recFilter === 'open' ? 'active' : ''}" onclick="state.recFilter='open';renderReceivables()">Pending / Partial</button>
@@ -613,6 +641,10 @@ function renderSettings() {
                 <button class="btn btn-soft" onclick="openMasterModal('source')">+ Income Source</button>
                 <button class="btn btn-soft" onclick="openMasterModal('category')">+ Expense Category</button>
             </div>
+            <div class="btn-row-2" style="margin-bottom:8px;">
+                <button class="btn btn-soft" onclick="setRoute('recurring')">Monthly Auto Rules</button>
+                <button class="btn btn-soft" onclick="setRoute('parties')">Parties / Khata</button>
+            </div>
             <div class="btn-row-2">
                 <button class="btn btn-outline" onclick="openMasterModal('wallet')">+ Account / Wallet</button>
                 <button class="btn btn-outline" onclick="downloadJsonBackup()">JSON Backup</button>
@@ -631,25 +663,36 @@ function closeModal() {
     document.getElementById('modal-overlay').classList.add('hidden');
 }
 
-function openQuickAddModal(mode = 'expense') {
+function partyOptionsHtml(selectedUuid = '') {
+    const parties = state.data?.parties || [];
+    return `<option value="">-- None / General --</option>` +
+        parties.map(p => `<option value="${p.uuid}" ${p.uuid === selectedUuid ? 'selected' : ''}>${esc(p.name)} (${esc(p.party_type)})</option>`).join('');
+}
+
+function openQuickAddModal(mode = 'expense', preselectPartyUuid = '') {
     const wallets = state.data.wallets || [];
     const sources = state.data.income_sources || [];
     const cats = state.data.expense_categories || [];
     const today = new Date().toISOString().slice(0, 10);
+    const partyObj = preselectPartyUuid ? (state.data.parties || []).find(p => p.uuid === preselectPartyUuid) : null;
+    const preName = partyObj ? partyObj.name : '';
 
     const tabsHtml = `
         <div class="seg-tabs seg-tabs-4">
-            <button type="button" class="seg-tab ${mode === 'expense' ? 'active' : ''}" onclick="openQuickAddModal('expense')">Expense</button>
-            <button type="button" class="seg-tab ${mode === 'income' ? 'active' : ''}" onclick="openQuickAddModal('income')">Income</button>
-            <button type="button" class="seg-tab ${mode === 'receivable' ? 'active' : ''}" onclick="openQuickAddModal('receivable')">Due In</button>
-            <button type="button" class="seg-tab ${mode === 'payable' ? 'active' : ''}" onclick="openQuickAddModal('payable')">Due Out</button>
+            <button type="button" class="seg-tab ${mode === 'expense' ? 'active' : ''}" onclick="openQuickAddModal('expense', '${esc(preselectPartyUuid)}')">Expense</button>
+            <button type="button" class="seg-tab ${mode === 'income' ? 'active' : ''}" onclick="openQuickAddModal('income', '${esc(preselectPartyUuid)}')">Income</button>
+            <button type="button" class="seg-tab ${mode === 'receivable' ? 'active' : ''}" onclick="openQuickAddModal('receivable', '${esc(preselectPartyUuid)}')">Due In</button>
+            <button type="button" class="seg-tab ${mode === 'payable' ? 'active' : ''}" onclick="openQuickAddModal('payable', '${esc(preselectPartyUuid)}')">Due Out</button>
         </div>
     `;
 
     if (mode === 'payable') {
         openModal('Add Due Out (Udhar / Owed)', `
             ${tabsHtml}
-            <div class="form-group"><label class="form-label">To Whom (Person / Shop)</label><input id="qp-payee" class="form-control" placeholder="e.g. Ali / Shopkeeper"></div>
+            <div class="form-group"><label class="form-label">Person / Party (Khata)</label>
+                <select id="qp-party" class="form-control" onchange="if(this.value && !document.getElementById('qp-payee').value){document.getElementById('qp-payee').value=this.options[this.selectedIndex].text.split(' (')[0];}">${partyOptionsHtml(preselectPartyUuid)}</select>
+            </div>
+            <div class="form-group"><label class="form-label">To Whom (Person / Shop)</label><input id="qp-payee" class="form-control" value="${esc(preName)}" placeholder="e.g. Ali / Shopkeeper"></div>
             <div class="form-group"><label class="form-label">Amount Owed</label><input id="qp-amount" type="number" step="0.01" inputmode="decimal" class="form-control amount-big" placeholder="0" autofocus></div>
             <div class="form-group"><label class="form-label">Category</label>
                 <select id="qp-cat" class="form-control">${cats.map(c => `<option value="${c.uuid}">${esc(c.name)}</option>`).join('')}</select>
@@ -664,7 +707,10 @@ function openQuickAddModal(mode = 'expense') {
     if (mode === 'receivable') {
         openModal('Add Expected Money (Due In)', `
             ${tabsHtml}
-            <div class="form-group"><label class="form-label">From Whom / Client / Source Name</label><input id="qa-payer" class="form-control" placeholder="e.g. Client Ali / March Bonus"></div>
+            <div class="form-group"><label class="form-label">Person / Party (Khata)</label>
+                <select id="qa-party" class="form-control" onchange="if(this.value && !document.getElementById('qa-payer').value){document.getElementById('qa-payer').value=this.options[this.selectedIndex].text.split(' (')[0];}">${partyOptionsHtml(preselectPartyUuid)}</select>
+            </div>
+            <div class="form-group"><label class="form-label">From Whom / Client / Source Name</label><input id="qa-payer" class="form-control" value="${esc(preName)}" placeholder="e.g. Client Ali / March Bonus"></div>
             <div class="form-group"><label class="form-label">Expected Amount</label><input id="qa-amount" type="number" step="0.01" inputmode="decimal" class="form-control amount-big" placeholder="0" autofocus></div>
             <div class="form-group"><label class="form-label">Income Source</label>
                 <select id="qa-source" class="form-control">${sources.map(s => `<option value="${s.uuid}">${esc(s.name)} (${s.source_type})</option>`).join('')}</select>
@@ -691,6 +737,9 @@ function openQuickAddModal(mode = 'expense') {
             </div>
             <div class="form-group"><label class="form-label">Date</label><input id="qa-date" type="date" class="form-control" value="${today}"></div>
         </div>
+        <div class="form-group"><label class="form-label">Person / Party (Khata, optional)</label>
+            <select id="qa-party" class="form-control">${partyOptionsHtml(preselectPartyUuid)}</select>
+        </div>
         <div class="form-group"><label class="form-label">Notes</label><input id="qa-notes" class="form-control" placeholder="Optional note"></div>
         <button class="btn ${isInc ? 'btn-primary' : 'btn-maroon'} btn-lg" onclick="submitQuickTx('${mode}')">Save ${isInc ? 'Income' : 'Expense'}</button>
     `);
@@ -706,6 +755,7 @@ async function submitQuickTx(mode) {
             wallet_uuid: document.getElementById('qa-wallet').value,
             source_uuid: mode === 'income' ? ref : null,
             category_uuid: mode === 'expense' ? ref : null,
+            party_uuid: document.getElementById('qa-party').value || null,
             tx_date: document.getElementById('qa-date').value,
             notes: document.getElementById('qa-notes').value,
         });
@@ -722,6 +772,7 @@ async function submitQuickReceivable() {
             payer_name: document.getElementById('qa-payer').value,
             expected_amount: parseFloat(document.getElementById('qa-amount').value),
             source_uuid: document.getElementById('qa-source').value,
+            party_uuid: document.getElementById('qa-party').value || null,
             due_date: document.getElementById('qa-date').value,
             notes: document.getElementById('qa-notes').value,
         });
@@ -750,6 +801,9 @@ function openEditTxModal(tx) {
             </div>
             <div class="form-group"><label class="form-label">Date</label><input id="ed-date" type="date" class="form-control" value="${esc(tx.tx_date)}"></div>
         </div>
+        <div class="form-group"><label class="form-label">Person / Party (Khata)</label>
+            <select id="ed-party" class="form-control">${partyOptionsHtml(tx.party_uuid || '')}</select>
+        </div>
         <div class="form-group"><label class="form-label">Notes</label><input id="ed-notes" class="form-control" value="${esc(tx.notes || '')}"></div>
         <div class="btn-row-2">
             <button class="btn btn-primary" onclick="updateTx('${tx.uuid}','${tx.tx_type}')">Update</button>
@@ -767,6 +821,7 @@ async function updateTx(uuid, txType) {
             wallet_uuid: document.getElementById('ed-wallet').value,
             source_uuid: txType === 'income' ? ref : null,
             category_uuid: txType === 'expense' ? ref : null,
+            party_uuid: document.getElementById('ed-party').value || null,
             tx_date: document.getElementById('ed-date').value,
             notes: document.getElementById('ed-notes').value,
         });
@@ -819,6 +874,9 @@ function openEditReceivableModal(uuid) {
             <select id="er-source" class="form-control">${sources.map(s => `<option value="${s.uuid}" ${r.source_uuid === s.uuid ? 'selected' : ''}>${esc(s.name)} (${s.source_type})</option>`).join('')}</select>
         </div>
         <div class="form-group"><label class="form-label">Expected Date</label><input id="er-date" type="date" class="form-control" value="${esc(r.due_date || '')}"></div>
+        <div class="form-group"><label class="form-label">Person / Party (Khata)</label>
+            <select id="er-party" class="form-control">${partyOptionsHtml(r.party_uuid || '')}</select>
+        </div>
         <div class="form-group"><label class="form-label">Notes</label><input id="er-notes" class="form-control" value="${esc(r.notes || '')}"></div>
         <button class="btn btn-primary btn-lg" onclick="submitEditReceivable('${r.uuid}')">Update Expected Income</button>
     `);
@@ -831,6 +889,7 @@ async function submitEditReceivable(uuid) {
             payer_name: document.getElementById('er-payer').value,
             expected_amount: parseFloat(document.getElementById('er-amount').value),
             source_uuid: document.getElementById('er-source').value,
+            party_uuid: document.getElementById('er-party').value || null,
             due_date: document.getElementById('er-date').value,
             notes: document.getElementById('er-notes').value,
         });
@@ -893,6 +952,7 @@ async function submitQuickPayable() {
             payee_name: document.getElementById('qp-payee').value,
             expected_amount: parseFloat(document.getElementById('qp-amount').value),
             category_uuid: document.getElementById('qp-cat').value,
+            party_uuid: document.getElementById('qp-party').value || null,
             due_date: document.getElementById('qp-date').value,
             notes: document.getElementById('qp-notes').value,
         });
@@ -969,6 +1029,9 @@ function openEditPayableModal(uuid) {
             <select id="ep-cat" class="form-control">${cats.map(c => `<option value="${c.uuid}" ${p.category_uuid === c.uuid ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
         </div>
         <div class="form-group"><label class="form-label">Due Date</label><input id="ep-date" type="date" class="form-control" value="${esc(p.due_date || '')}"></div>
+        <div class="form-group"><label class="form-label">Person / Party (Khata)</label>
+            <select id="ep-party" class="form-control">${partyOptionsHtml(p.party_uuid || '')}</select>
+        </div>
         <div class="form-group"><label class="form-label">Notes</label><input id="ep-notes" class="form-control" value="${esc(p.notes || '')}"></div>
         <button class="btn btn-primary btn-lg" onclick="submitEditPayable('${p.uuid}')">Update Due Out</button>
     `);
@@ -981,6 +1044,7 @@ async function submitEditPayable(uuid) {
             payee_name: document.getElementById('ep-payee').value,
             expected_amount: parseFloat(document.getElementById('ep-amount').value),
             category_uuid: document.getElementById('ep-cat').value,
+            party_uuid: document.getElementById('ep-party').value || null,
             due_date: document.getElementById('ep-date').value,
             notes: document.getElementById('ep-notes').value,
         });
@@ -1083,8 +1147,9 @@ function openTransferModal(fromUuid = '') {
         <div class="form-group"><label class="form-label">Amount</label><input id="tr-amount" type="number" step="0.01" inputmode="decimal" class="form-control amount-big" placeholder="0" autofocus></div>
         <div class="btn-row-2">
             <div class="form-group"><label class="form-label">Date</label><input id="tr-date" type="date" class="form-control" value="${today}"></div>
-            <div class="form-group"><label class="form-label">Note</label><input id="tr-notes" class="form-control" placeholder="Optional"></div>
+            <div class="form-group"><label class="form-label">Person / Party (optional)</label><select id="tr-party" class="form-control">${partyOptionsHtml()}</select></div>
         </div>
+        <div class="form-group"><label class="form-label">Note</label><input id="tr-notes" class="form-control" placeholder="e.g. Ghar Salary / Allowance"></div>
         <button class="btn btn-primary btn-lg" onclick="submitTransfer()">Confirm Transfer</button>
     `);
 }
@@ -1095,6 +1160,7 @@ async function submitTransfer() {
             from_wallet_uuid: document.getElementById('tr-from').value,
             to_wallet_uuid: document.getElementById('tr-to').value,
             amount: parseFloat(document.getElementById('tr-amount').value),
+            party_uuid: document.getElementById('tr-party').value || null,
             tx_date: document.getElementById('tr-date').value,
             notes: document.getElementById('tr-notes').value,
         });
@@ -1258,6 +1324,325 @@ async function downloadJsonBackup() {
     a.href = URL.createObjectURL(blob);
     a.download = `finance_backup_${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
+}
+
+/* 6. PARTIES / KHATA */
+function renderParties() {
+    const parties = state.data.parties || [];
+    document.getElementById('app-view').innerHTML = `
+        <button class="btn btn-primary btn-lg" style="margin-bottom:12px;" onclick="openPartyModal()">+ Add Person / Party (Khata)</button>
+        <div class="list-stack">
+            ${parties.length ? parties.map(p => {
+                const net = Number(p.net_udhar || 0);
+                const netTxt = net > 0
+                    ? `<div class="amt-green">Due In: ${fmtMoney(net)}</div>`
+                    : (net < 0 ? `<div class="amt-red">Due Out: ${fmtMoney(Math.abs(net))}</div>` : `<div class="lc-sub">Settled</div>`);
+                return `
+                    <div class="list-card" onclick="openPartyLedger('${p.uuid}')">
+                        <div class="lc-main">
+                            <div class="lc-title">${esc(p.name)} <span class="badge badge-salary">${esc(p.party_type)}</span></div>
+                            <div class="lc-sub">${p.phone ? esc(p.phone) + ' · ' : ''}${p.tx_count} tx · In: ${fmtMoney(p.due_in)} · Out: ${fmtMoney(p.due_out)}</div>
+                        </div>
+                        <div class="lc-right">${netTxt}</div>
+                    </div>
+                `;
+            }).join('') : '<div class="list-card"><div class="lc-sub">No parties added yet. Add a person, family member, employer, or shop to track their full Khata.</div></div>'}
+        </div>
+    `;
+}
+
+async function openPartyLedger(uuid) {
+    state.activePartyUuid = uuid;
+    setRoute('party_ledger');
+}
+
+async function renderPartyLedger() {
+    const uuid = state.activePartyUuid;
+    if (!uuid) { setRoute('parties', false); return; }
+    const view = document.getElementById('app-view');
+    view.innerHTML = `<div class="list-card"><div class="lc-sub">Loading Khata...</div></div>`;
+    try {
+        const res = await api('get_party_ledger', null, { party_uuid: uuid });
+        state.activePartyLedger = res;
+        const p = res.party;
+        const s = res.summary;
+        document.getElementById('top-title').textContent = p.name;
+        const net = Number(s.net_udhar || 0);
+        const netLabel = net > 0 ? 'They Owe You' : (net < 0 ? 'You Owe Them' : 'Udhar Settled');
+
+        view.innerHTML = `
+            <div class="hero-card" style="margin-bottom:12px;">
+                <div class="hero-label">${esc(p.name)} (${esc(p.party_type)})${p.phone ? ' · ' + esc(p.phone) : ''}</div>
+                <div class="hero-amount">${fmtMoney(Math.abs(net))}</div>
+                <div style="font-size:12px;opacity:.9;margin-bottom:8px;">${netLabel}</div>
+                <div class="hero-chips">
+                    <div class="hero-chip"><span>Cash Received</span><strong>${fmtMoney(s.total_cash_in)}</strong></div>
+                    <div class="hero-chip"><span>Cash Given / Paid</span><strong>${fmtMoney(s.total_cash_out)}</strong></div>
+                </div>
+            </div>
+
+            <div class="btn-row-2" style="margin-bottom:8px;">
+                <button class="btn btn-primary" onclick="openQuickAddModal('receivable', '${p.uuid}')">+ Due In</button>
+                <button class="btn btn-maroon" onclick="openQuickAddModal('payable', '${p.uuid}')">+ Due Out</button>
+            </div>
+            <div class="btn-row-2" style="margin-bottom:12px;">
+                <button class="btn btn-soft" onclick="openQuickAddModal('expense', '${p.uuid}')">+ Cash Entry</button>
+                <button class="btn btn-outline" onclick="printPartyLedger()">Print Khata</button>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <h3 style="margin:0;font-size:15px;">Khata Entries (${res.entries.length})</h3>
+                <button class="link-btn" onclick="openPartyModal('${p.uuid}')">Edit Party</button>
+            </div>
+            <div class="list-stack">
+                ${res.entries.length ? res.entries.map(e => {
+                    const isGreen = e.kind === 'due_in' || e.kind === 'tx_in';
+                    return `
+                        <div class="list-card">
+                            <div class="lc-main">
+                                <div class="lc-title">${esc(e.label)}</div>
+                                <div class="lc-sub">${esc(e.entry_date)}${e.sub ? ' · ' + esc(e.sub) : ''}</div>
+                            </div>
+                            <div class="lc-right">
+                                <div class="${isGreen ? 'amt-green' : 'amt-red'}">${fmtMoney(e.amount)}</div>
+                                <div class="lc-sub">Bal: ${fmtMoney(e.running_udhar)}</div>
+                            </div>
+                        </div>
+                    `;
+                }).join('') : '<div class="list-card"><div class="lc-sub">No entries for this party yet.</div></div>'}
+            </div>
+        `;
+    } catch (e) {
+        showToast(e.message);
+    }
+}
+
+function openPartyModal(uuid = null) {
+    const p = uuid ? (state.data.parties || []).find(x => x.uuid === uuid) : null;
+    openModal(p ? 'Edit Party (Khata)' : 'Add Person / Party', `
+        <div class="form-group"><label class="form-label">Name</label><input id="pt-name" class="form-control" value="${esc(p?.name || '')}" placeholder="e.g. Ali / Ghar / Landlord"></div>
+        <div class="btn-row-2">
+            <div class="form-group"><label class="form-label">Type</label>
+                <select id="pt-type" class="form-control">
+                    <option value="person" ${p?.party_type === 'person' ? 'selected' : ''}>Person</option>
+                    <option value="family" ${p?.party_type === 'family' ? 'selected' : ''}>Family / Ghar</option>
+                    <option value="vendor" ${p?.party_type === 'vendor' ? 'selected' : ''}>Shop / Vendor</option>
+                    <option value="employer" ${p?.party_type === 'employer' ? 'selected' : ''}>Employer / Client</option>
+                    <option value="other" ${p?.party_type === 'other' ? 'selected' : ''}>Other</option>
+                </select>
+            </div>
+            <div class="form-group"><label class="form-label">Phone (optional)</label><input id="pt-phone" class="form-control ltr-input" value="${esc(p?.phone || '')}" placeholder="03xx-xxxxxxx"></div>
+        </div>
+        <div class="form-group"><label class="form-label">Notes</label><input id="pt-notes" class="form-control" value="${esc(p?.notes || '')}" placeholder="Optional"></div>
+        <div class="${p ? 'btn-row-2' : ''}">
+            <button class="btn btn-primary btn-lg" onclick="submitParty('${p?.uuid || ''}')">${p ? 'Update Party' : 'Save Party'}</button>
+            ${p ? `<button class="btn btn-maroon btn-lg" onclick="deleteParty('${p.uuid}')">Delete</button>` : ''}
+        </div>
+    `);
+}
+
+async function submitParty(uuid = '') {
+    try {
+        await api('save_party', {
+            uuid,
+            name: document.getElementById('pt-name').value,
+            party_type: document.getElementById('pt-type').value,
+            phone: document.getElementById('pt-phone').value,
+            notes: document.getElementById('pt-notes').value,
+        });
+        closeModal();
+        showToast(uuid ? 'Party updated' : 'Party added');
+        await bootstrap();
+        backgroundSync();
+    } catch (e) { showToast(e.message); }
+}
+
+async function deleteParty(uuid) {
+    if (!confirm('Delete this party? Linked transactions will remain in Ledger.')) return;
+    try {
+        await api('delete_party', { uuid });
+        closeModal();
+        showToast('Party deleted');
+        if (state.route === 'party_ledger') state.route = 'parties';
+        await bootstrap();
+        backgroundSync();
+    } catch (e) { showToast(e.message); }
+}
+
+function printPartyLedger() {
+    const data = state.activePartyLedger;
+    if (!data) return;
+    const p = data.party;
+    const s = data.summary;
+    const rowsHtml = data.entries.map(e =>
+        `<div class="tp-row"><span>${esc(e.entry_date)} ${esc(e.label)}</span><span>${fmtMoney(e.amount)}</span></div>`
+    ).join('');
+    document.getElementById('print-area').innerHTML = `
+        <div class="thermal-paper">
+            <div class="tp-center"><strong>${esc(p.name)} — Khata</strong><br>Net Udhar: ${fmtMoney(s.net_udhar)}</div>
+            <div class="tp-sep"></div>
+            <div class="tp-row"><span>Cash In</span><span>${fmtMoney(s.total_cash_in)}</span></div>
+            <div class="tp-row"><span>Cash Out</span><span>${fmtMoney(s.total_cash_out)}</span></div>
+            <div class="tp-sep"></div>
+            ${rowsHtml}
+        </div>
+    `;
+    if (window.PersonalFinanceAndroid && window.PersonalFinanceAndroid.printPage) {
+        window.PersonalFinanceAndroid.printPage();
+    } else {
+        window.print();
+    }
+}
+
+/* 7. MONTHLY RECURRING RULES */
+function renderRecurring() {
+    const rules = state.data.recurring_rules || [];
+    document.getElementById('app-view').innerHTML = `
+        <div class="btn-row-2" style="margin-bottom:12px;">
+            <button class="btn btn-primary" onclick="openRecurringModal()">+ Add Monthly Rule</button>
+            <button class="btn btn-gold" onclick="runRecurringNow()">Run Due Rules Now</button>
+        </div>
+        <div class="list-stack">
+            ${rules.length ? rules.map(r => {
+                const isInc = r.rule_type === 'income';
+                const isTr = r.rule_type === 'transfer';
+                const modeTxt = isTr
+                    ? `${esc(r.wallet_name || '')} → ${esc(r.to_wallet_name || '')}`
+                    : `${r.post_mode === 'auto' ? 'Auto-Post' : 'Pending Due'} · ${esc(r.wallet_name || '')}`;
+                const statusTxt = r.last_generated_ym ? `Last: ${esc(r.last_generated_ym)} (${esc(r.last_status || 'ok')})` : 'Not run yet';
+                return `
+                    <div class="list-card" onclick="openRecurringModal('${r.uuid}')">
+                        <div class="lc-main">
+                            <div class="lc-title">${esc(r.title)} <span class="badge ${Number(r.is_active) === 1 ? 'badge-salary' : 'badge-settled'}">${Number(r.is_active) === 1 ? 'Day ' + r.day_of_month : 'Paused'}</span></div>
+                            <div class="lc-sub">${esc(r.rule_type.toUpperCase())} · ${modeTxt}${r.party_name ? ' · ' + esc(r.party_name) : ''}</div>
+                            <div class="lc-sub">${statusTxt}</div>
+                        </div>
+                        <div class="lc-right">
+                            <div class="${isInc ? 'amt-green' : (isTr ? '' : 'amt-red')}" style="font-weight:800;">${fmtMoney(r.amount)}</div>
+                        </div>
+                    </div>
+                `;
+            }).join('') : '<div class="list-card"><div class="lc-sub">No monthly rules yet. Add recurring salary, monthly bills/payments, or auto-transfers (like Ghar Salary).</div></div>'}
+        </div>
+    `;
+}
+
+function openRecurringModal(uuid = null) {
+    const r = uuid ? (state.data.recurring_rules || []).find(x => x.uuid === uuid) : null;
+    const wallets = state.data.wallets || [];
+    const sources = state.data.income_sources || [];
+    const cats = state.data.expense_categories || [];
+    const ym = new Date().toISOString().slice(0, 7);
+
+    openModal(r ? 'Edit Monthly Rule' : 'Add Monthly Auto Rule', `
+        <div class="form-group"><label class="form-label">Rule Type</label>
+            <select id="rr-type" class="form-control" onchange="toggleRecurringFields()">
+                <option value="income" ${r?.rule_type === 'income' ? 'selected' : ''}>Monthly Income (Aane Wale)</option>
+                <option value="expense" ${(!r || r.rule_type === 'expense') ? 'selected' : ''}>Monthly Payment (Dene Wale)</option>
+                <option value="transfer" ${r?.rule_type === 'transfer' ? 'selected' : ''}>Monthly Auto-Transfer (e.g. Ghar Salary)</option>
+            </select>
+        </div>
+        <div class="form-group"><label class="form-label">Title</label><input id="rr-title" class="form-control" value="${esc(r?.title || '')}" placeholder="e.g. Office Salary / House Rent / Ghar Allowance"></div>
+        <div class="btn-row-2">
+            <div class="form-group"><label class="form-label">Amount</label><input id="rr-amount" type="number" step="0.01" inputmode="decimal" class="form-control amount-big" value="${r?.amount || ''}" placeholder="0"></div>
+            <div class="form-group"><label class="form-label">Day of Month (1-28)</label><input id="rr-day" type="number" min="1" max="28" class="form-control" value="${r?.day_of_month || 1}"></div>
+        </div>
+        <div class="form-group" id="rr-postmode-wrap"><label class="form-label">At Start of Month</label>
+            <select id="rr-postmode" class="form-control">
+                <option value="pending" ${(!r || r.post_mode === 'pending') ? 'selected' : ''}>Create Due In / Due Out (Pending)</option>
+                <option value="auto" ${r?.post_mode === 'auto' ? 'selected' : ''}>Auto-Post Directly to Wallet</option>
+            </select>
+        </div>
+        <div class="btn-row-2">
+            <div class="form-group"><label class="form-label" id="rr-wallet-lbl">Wallet</label>
+                <select id="rr-wallet" class="form-control">${wallets.map(w => `<option value="${w.uuid}" ${r?.wallet_uuid === w.uuid ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>
+            </div>
+            <div class="form-group hidden" id="rr-towallet-wrap"><label class="form-label">To Account (e.g. Ghar)</label>
+                <select id="rr-towallet" class="form-control">${wallets.map((w, i) => `<option value="${w.uuid}" ${(r?.to_wallet_uuid === w.uuid || (!r && i === 1)) ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>
+            </div>
+        </div>
+        <div class="form-group hidden" id="rr-source-wrap"><label class="form-label">Income Source</label>
+            <select id="rr-source" class="form-control">${sources.map(s => `<option value="${s.uuid}" ${r?.source_uuid === s.uuid ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+        </div>
+        <div class="form-group" id="rr-cat-wrap"><label class="form-label">Expense Category</label>
+            <select id="rr-cat" class="form-control">${cats.map(c => `<option value="${c.uuid}" ${r?.category_uuid === c.uuid ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        </div>
+        <div class="form-group"><label class="form-label">Person / Party (Khata, optional)</label>
+            <select id="rr-party" class="form-control">${partyOptionsHtml(r?.party_uuid || '')}</select>
+        </div>
+        <div class="form-group"><label class="form-label">Notes</label><input id="rr-notes" class="form-control" value="${esc(r?.notes || '')}" placeholder="Optional"></div>
+        ${r ? `
+            <div class="form-group"><label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;">
+                <input type="checkbox" id="rr-active" ${Number(r.is_active) === 1 ? 'checked' : ''}> Rule Active
+            </label></div>
+            <div class="btn-row-2">
+                <button class="btn btn-primary btn-lg" onclick="submitRecurringRule('${r.uuid}')">Update Rule</button>
+                <button class="btn btn-maroon btn-lg" onclick="deleteRecurringRule('${r.uuid}')">Delete</button>
+            </div>
+        ` : `
+            <div class="form-group"><label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;">
+                <input type="checkbox" id="rr-apply-now"> Also generate for this month (${ym}) right now
+            </label></div>
+            <button class="btn btn-primary btn-lg" onclick="submitRecurringRule('')">Save Monthly Rule</button>
+        `}
+    `);
+    toggleRecurringFields();
+}
+
+function toggleRecurringFields() {
+    const type = document.getElementById('rr-type')?.value;
+    const isTr = type === 'transfer';
+    const isInc = type === 'income';
+    document.getElementById('rr-postmode-wrap').classList.toggle('hidden', isTr);
+    document.getElementById('rr-towallet-wrap').classList.toggle('hidden', !isTr);
+    document.getElementById('rr-source-wrap').classList.toggle('hidden', !isInc);
+    document.getElementById('rr-cat-wrap').classList.toggle('hidden', isInc || isTr);
+    document.getElementById('rr-wallet-lbl').textContent = isTr ? 'From Account' : 'Wallet';
+}
+
+async function submitRecurringRule(uuid = '') {
+    try {
+        const type = document.getElementById('rr-type').value;
+        await api('save_recurring_rule', {
+            uuid,
+            title: document.getElementById('rr-title').value,
+            rule_type: type,
+            post_mode: document.getElementById('rr-postmode').value,
+            amount: parseFloat(document.getElementById('rr-amount').value),
+            day_of_month: parseInt(document.getElementById('rr-day').value, 10) || 1,
+            wallet_uuid: document.getElementById('rr-wallet').value,
+            to_wallet_uuid: type === 'transfer' ? document.getElementById('rr-towallet').value : null,
+            source_uuid: type === 'income' ? document.getElementById('rr-source').value : null,
+            category_uuid: type === 'expense' ? document.getElementById('rr-cat').value : null,
+            party_uuid: document.getElementById('rr-party').value || null,
+            notes: document.getElementById('rr-notes').value,
+            is_active: uuid ? (document.getElementById('rr-active').checked ? 1 : 0) : 1,
+            apply_current_month: !uuid && Boolean(document.getElementById('rr-apply-now')?.checked),
+        });
+        closeModal();
+        showToast(uuid ? 'Rule updated' : 'Monthly rule saved');
+        await bootstrap();
+        backgroundSync();
+    } catch (e) { showToast(e.message); }
+}
+
+async function deleteRecurringRule(uuid) {
+    if (!confirm('Delete this monthly rule?')) return;
+    try {
+        await api('delete_recurring_rule', { uuid });
+        closeModal();
+        showToast('Rule deleted');
+        await bootstrap();
+        backgroundSync();
+    } catch (e) { showToast(e.message); }
+}
+
+async function runRecurringNow() {
+    try {
+        const res = await api('run_recurring_now', {});
+        showToast(res.generated_count > 0 ? `Generated ${res.generated_count} entry(s)` : 'No due rules remaining for this month');
+        await bootstrap();
+        backgroundSync();
+    } catch (e) { showToast(e.message); }
 }
 
 document.addEventListener('DOMContentLoaded', bootstrap);
