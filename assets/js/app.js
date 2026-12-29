@@ -1359,12 +1359,27 @@ async function submitMaster(kind) {
 /* SETTINGS & SYNC */
 async function saveCloudSettings() {
     try {
+        const newUrl = document.getElementById('set-sync-url').value.trim().replace(/\/+$/, '');
+        const newTok = document.getElementById('set-sync-token').value.trim();
+        const oldTok = (state.data?.settings?.cloud_sync_token || '').trim();
+        const tokenChanged = newTok !== oldTok && oldTok !== '';
+
+        if (tokenChanged && state.data?.driver !== 'mysql') {
+            if (!confirm('Switch Cloud Account? Local data will be cleared and synced from the new token.')) {
+                return;
+            }
+            await api('reset_local_for_switch', {});
+        }
+
         await api('save_settings', {
-            cloud_sync_url: document.getElementById('set-sync-url').value.trim().replace(/\/+$/, ''),
-            cloud_sync_token: document.getElementById('set-sync-token').value.trim(),
+            cloud_sync_url: newUrl,
+            cloud_sync_token: newTok,
         });
         showToast('Cloud settings saved');
         await bootstrap();
+        if (tokenChanged && newUrl && newTok && state.data?.driver !== 'mysql') {
+            await syncWithCloud(false);
+        }
     } catch (e) { showToast(e.message); }
 }
 

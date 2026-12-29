@@ -1043,6 +1043,57 @@ try {
             }
             json_out(['ok' => true]);
 
+        case 'reset_local_for_switch':
+            if (app_db_driver() !== 'sqlite') {
+                json_out(['ok' => false, 'error' => 'Only supported on offline mobile DB'], 400);
+            }
+            $conn->begin_transaction();
+            try {
+                foreach (array_keys($SYNC_TABLES) as $tbl) {
+                    $conn->query("DELETE FROM {$tbl}");
+                }
+                $conn->query("DELETE FROM app_settings WHERE setting_key = 'last_synced_at'");
+                $epoch = '1970-01-01 00:00:00';
+                $wallets = [
+                    ['uuid' => 'w-cash-default', 'name' => 'Cash in Hand', 'type' => 'cash', 'default' => 1],
+                    ['uuid' => 'w-bank-default', 'name' => 'Bank Account', 'type' => 'bank', 'default' => 0],
+                    ['uuid' => 'w-mobile-default', 'name' => 'Mobile Wallet', 'type' => 'mobile', 'default' => 0],
+                ];
+                foreach ($wallets as $w) {
+                    $conn->query("INSERT INTO wallets (uuid, tenant_uuid, name, wallet_type, opening_balance, is_default, updated_at, sync_status)
+                                  VALUES ('{$w['uuid']}', 'default', '{$w['name']}', '{$w['type']}', 0, {$w['default']}, '{$epoch}', 'synced')");
+                }
+                $sources = [
+                    ['uuid' => 'src-salary',    'name' => 'Monthly Salary', 'type' => 'salary', 'color' => '#134632'],
+                    ['uuid' => 'src-freelance', 'name' => 'Freelance / Project', 'type' => 'other', 'color' => '#1B5E43'],
+                    ['uuid' => 'src-business',  'name' => 'Business / Profit', 'type' => 'other', 'color' => '#2E7D32'],
+                    ['uuid' => 'src-other',     'name' => 'Other Income', 'type' => 'other', 'color' => '#558B2F'],
+                ];
+                foreach ($sources as $s) {
+                    $conn->query("INSERT INTO income_sources (uuid, tenant_uuid, name, source_type, default_amount, color, updated_at, sync_status)
+                                  VALUES ('{$s['uuid']}', 'default', '{$s['name']}', '{$s['type']}', 0, '{$s['color']}', '{$epoch}', 'synced')");
+                }
+                $categories = [
+                    ['uuid' => 'cat-food',      'name' => 'Food & Groceries',  'color' => '#C62828'],
+                    ['uuid' => 'cat-bills',     'name' => 'Bills & Utilities', 'color' => '#AD1457'],
+                    ['uuid' => 'cat-transport', 'name' => 'Transport & Fuel',  'color' => '#6A1B9A'],
+                    ['uuid' => 'cat-rent',      'name' => 'Home & Rent',       'color' => '#283593'],
+                    ['uuid' => 'cat-health',    'name' => 'Health & Medical',  'color' => '#00695C'],
+                    ['uuid' => 'cat-family',    'name' => 'Family & Gifts',    'color' => '#EF6C00'],
+                    ['uuid' => 'cat-shopping',  'name' => 'Shopping',          'color' => '#4E342E'],
+                    ['uuid' => 'cat-misc',      'name' => 'Miscellaneous',     'color' => '#455A64'],
+                ];
+                foreach ($categories as $c) {
+                    $conn->query("INSERT INTO expense_categories (uuid, tenant_uuid, name, icon, color, monthly_budget, updated_at, sync_status)
+                                  VALUES ('{$c['uuid']}', 'default', '{$c['name']}', 'tag', '{$c['color']}', 0, '{$epoch}', 'synced')");
+                }
+                $conn->commit();
+            } catch (Throwable $e) {
+                $conn->rollback();
+                throw $e;
+            }
+            json_out(['ok' => true]);
+
         case 'sync_export_pending':
             $payload = [];
             foreach ($SYNC_TABLES as $tbl => $cols) {
