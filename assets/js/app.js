@@ -109,7 +109,7 @@ async function bootstrap() {
         const pinHash = state.data.settings.pin_hash || '';
         document.getElementById('top-lock-btn').classList.toggle('hidden', !pinHash);
         if (pinHash && !state.unlocked) {
-            document.getElementById('pin-lock-screen').classList.remove('hidden');
+            showPinLockScreen(true);
         } else {
             state.unlocked = true;
         }
@@ -159,12 +159,52 @@ function pinKey(k) {
         updatePinDots();
     }
 }
+function canUseBiometric() {
+    try {
+        return Boolean(
+            window.PersonalFinanceAndroid &&
+            typeof window.PersonalFinanceAndroid.canUseBiometric === 'function' &&
+            window.PersonalFinanceAndroid.canUseBiometric()
+        );
+    } catch (_) {
+        return false;
+    }
+}
+
+function showPinLockScreen(autoPromptBio = false) {
+    document.getElementById('pin-lock-screen').classList.remove('hidden');
+    const bioEnabled = (state.data?.settings?.biometric_enabled || '0') === '1' && canUseBiometric();
+    const bioBtn = document.getElementById('pin-bio-btn');
+    if (bioBtn) bioBtn.classList.toggle('hidden', !bioEnabled);
+    if (autoPromptBio && bioEnabled) {
+        triggerBiometricUnlock();
+    }
+}
+
+function triggerBiometricUnlock() {
+    if (window.PersonalFinanceAndroid && typeof window.PersonalFinanceAndroid.promptBiometricUnlock === 'function') {
+        window.PersonalFinanceAndroid.promptBiometricUnlock();
+    }
+}
+
+window.onAndroidBiometricResult = function (ok, msg) {
+    if (ok) {
+        state.unlocked = true;
+        state.pinEntry = '';
+        sessionStorage.setItem('cw_unlocked', '1');
+        updatePinDots();
+        document.getElementById('pin-lock-screen').classList.add('hidden');
+    } else if (msg && !/use pin|cancel/i.test(msg)) {
+        showToast(msg);
+    }
+};
+
 function lockAppNow() {
     state.unlocked = false;
     state.pinEntry = '';
     sessionStorage.removeItem('cw_unlocked');
     updatePinDots();
-    document.getElementById('pin-lock-screen').classList.remove('hidden');
+    showPinLockScreen(false);
 }
 
 function pinClear() { state.pinEntry = ''; updatePinDots(); }
@@ -610,6 +650,13 @@ function renderSettings() {
                 <label class="form-label">4-Digit PIN Lock (leave blank to disable)</label>
                 <input id="set-pin" type="password" maxlength="4" inputmode="numeric" class="form-control ltr-input" value="${esc(st.pin_hash || '')}">
             </div>
+            ${canUseBiometric() ? `
+                <div class="form-group">
+                    <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;">
+                        <input type="checkbox" id="set-bio" ${(st.biometric_enabled || '0') === '1' ? 'checked' : ''}> Enable Fingerprint / Biometric Unlock
+                    </label>
+                </div>
+            ` : ''}
             <button class="btn btn-primary btn-lg" onclick="saveGeneralSettings()">Save Preferences</button>
             ${st.pin_hash ? `<button class="btn btn-outline btn-lg" style="margin-top:8px;" onclick="lockAppNow()">Lock App Now</button>` : ''}
         </div>
@@ -1213,11 +1260,13 @@ async function saveCloudSettings() {
 
 async function saveGeneralSettings() {
     try {
+        const bioEl = document.getElementById('set-bio');
         await api('save_settings', {
             app_title: document.getElementById('set-title').value.trim(),
             currency_symbol: document.getElementById('set-currency').value.trim() || 'Rs.',
             language: document.getElementById('set-lang').value,
             pin_hash: document.getElementById('set-pin').value.trim(),
+            biometric_enabled: bioEl ? (bioEl.checked ? '1' : '0') : (state.data?.settings?.biometric_enabled || '0'),
         });
         showToast('Preferences saved');
         await bootstrap();

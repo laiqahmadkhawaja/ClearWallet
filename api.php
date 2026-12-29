@@ -995,7 +995,7 @@ try {
             json_out(['ok' => true, 'uuid' => $uuid]);
 
         case 'save_settings':
-            $allowedKeys = ['app_title', 'currency_symbol', 'language', 'pin_hash', 'cloud_sync_url', 'cloud_sync_token'];
+            $allowedKeys = ['app_title', 'currency_symbol', 'language', 'pin_hash', 'biometric_enabled', 'cloud_sync_url', 'cloud_sync_token'];
             $now = utc_now();
             foreach ($allowedKeys as $k) {
                 if (array_key_exists($k, $input)) {

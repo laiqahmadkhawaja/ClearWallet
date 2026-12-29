@@ -43,6 +43,8 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
@@ -454,6 +456,51 @@ public class MainActivity extends AppCompatActivity {
 
     public class AndroidBridge {
         @JavascriptInterface
+        public boolean canUseBiometric() {
+            int res = BiometricManager.from(MainActivity.this).canAuthenticate(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG
+                            | BiometricManager.Authenticators.BIOMETRIC_WEAK
+            );
+            return res == BiometricManager.BIOMETRIC_SUCCESS;
+        }
+
+        @JavascriptInterface
+        public void promptBiometricUnlock() {
+            runOnUiThread(() -> {
+                if (!canUseBiometric()) {
+                    notifyBiometricResult(false, "Biometric not available");
+                    return;
+                }
+                BiometricPrompt prompt = new BiometricPrompt(
+                        MainActivity.this,
+                        ContextCompat.getMainExecutor(MainActivity.this),
+                        new BiometricPrompt.AuthenticationCallback() {
+                            @Override
+                            public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) {
+                                notifyBiometricResult(true, "");
+                            }
+
+                            @Override
+                            public void onAuthenticationError(int errorCode, @NonNull CharSequence errString) {
+                                notifyBiometricResult(false, errString.toString());
+                            }
+
+                            @Override
+                            public void onAuthenticationFailed() {
+                                // User can retry until error/cancel
+                            }
+                        }
+                );
+                BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                        .setTitle("Unlock ClearWallet")
+                        .setSubtitle("Use your fingerprint or biometric")
+                        .setNegativeButtonText("Use PIN")
+                        .build();
+                prompt.authenticate(info);
+            });
+        }
+
+        @JavascriptInterface
         public void printPage() {
             runOnUiThread(() -> printCurrentPage());
         }
@@ -495,6 +542,16 @@ public class MainActivity extends AppCompatActivity {
                 }
             }).start();
         }
+    }
+
+    private void notifyBiometricResult(boolean ok, String message) {
+        runOnUiThread(() -> {
+            if (webView != null) {
+                String js = "if(window.onAndroidBiometricResult){window.onAndroidBiometricResult("
+                        + (ok ? "true" : "false") + "," + JSONObject.quote(message != null ? message : "") + ");}";
+                webView.evaluateJavascript(js, null);
+            }
+        });
     }
 
     private void notifyBackupResult(boolean ok, String message) {

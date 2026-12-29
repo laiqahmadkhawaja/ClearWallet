@@ -49,6 +49,9 @@
             <button type="button" onclick="pinKey('0')">0</button>
             <button type="button" class="pin-fn" onclick="pinBack()">&#9003;</button>
         </div>
+        <button type="button" id="pin-bio-btn" class="btn btn-gold hidden" style="margin-top:14px;width:100%;" onclick="triggerBiometricUnlock()">
+            &#128275; Fingerprint Unlock
+        </button>
     </div>
 </div>
 
