@@ -17,6 +17,7 @@ import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.webkit.CookieManager;
@@ -73,7 +74,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String BASE_URL = "http://127.0.0.1:" + PORT + "/";
     private static final String OTA_VERSION_URL = "https://github.com/laiqahmadkhawaja/ClearWallet/releases/download/latest/version.json";
     private static final String OTA_ZIP_URL = "https://github.com/laiqahmadkhawaja/ClearWallet/releases/download/latest/www-update.zip";
-    private static final String OTA_APK_URL = "https://github.com/laiqahmadkhawaja/ClearWallet/releases/download/latest/app-debug.apk";
+    private static final String OTA_APK_URL = "https://github.com/laiqahmadkhawaja/ClearWallet/releases/download/latest/app-release.apk";
 
     private WebView webView;
     private LinearLayout loadingLayout;
@@ -82,6 +83,7 @@ public class MainActivity extends AppCompatActivity {
     private PermissionRequest pendingWebPermissionRequest;
     private ValueCallback<Uri[]> fileUploadCallback;
     private ActivityResultLauncher<Intent> fileChooserLauncher;
+    private File pendingApkInstall;
     private final StringBuilder phpLog = new StringBuilder();
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -314,16 +316,35 @@ public class MainActivity extends AppCompatActivity {
             }
             apkConn.disconnect();
 
+            runOnUiThread(() -> launchApkInstaller(apkFile));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void launchApkInstaller(File apkFile) {
+        if (apkFile == null || !apkFile.exists()) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+                pendingApkInstall = apkFile;
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            pendingApkInstall = null;
             Uri apkUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", apkFile);
             Intent installIntent = new Intent(Intent.ACTION_VIEW);
             installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
             installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            runOnUiThread(() -> {
-                try {
-                    startActivity(installIntent);
-                } catch (Exception ignored) {}
-            });
-        } catch (Exception ignored) {
+            startActivity(installIntent);
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (pendingApkInstall != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && getPackageManager().canRequestPackageInstalls()) {
+            File toInstall = pendingApkInstall;
+            pendingApkInstall = null;
+            launchApkInstaller(toInstall);
         }
     }
 

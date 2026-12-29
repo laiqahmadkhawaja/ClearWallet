@@ -150,15 +150,30 @@ jobs:
           cp version.json android/app/src/main/assets/www/ota_version.json
           (cd android/app/src/main/assets/www && zip -r "${GITHUB_WORKSPACE}/www-update.zip" .)
 
-      - name: Build Debug APK
+      - name: Cache Release Keystore
+        uses: actions/cache@v4
+        with:
+          path: android/app/release.keystore
+          key: clearwallet-release-keystore-v1
+
+      - name: Ensure Release Keystore Exists
+        run: |
+          if [ ! -f android/app/release.keystore ]; then
+            keytool -genkeypair -v -keystore android/app/release.keystore \
+              -alias app_release -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass AppRelease2026! -keypass AppRelease2026! \
+              -dname "CN=ClearWallet, OU=Mobile, O=ClearWallet, L=Lahore, ST=Punjab, C=PK"
+          fi
+
+      - name: Build Release APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleRelease --no-daemon
 
       - name: Upload ClearWallet APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ClearWallet-Offline-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
 
       - name: Publish Rolling OTA Release (latest)
@@ -169,6 +184,6 @@ jobs:
           prerelease: true
           make_latest: true
           files: |
-            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/release/app-release.apk
             www-update.zip
             version.json
