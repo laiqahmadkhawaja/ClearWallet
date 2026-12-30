@@ -304,7 +304,7 @@ html, body {
     font-size: 15px; background: #fff; color: var(--text); font-family: inherit;
     transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
-.form-control:focus { outline: none; border-color: var(--green-primary); box-shadow: 0 0 0 3px rgba(19, 70, 50, 0.1); }
+.form-control:focus, .form-control.calc-focused { outline: none; border-color: var(--green-primary); box-shadow: 0 0 0 3px rgba(19, 70, 50, 0.1); }
 .amount-big { font-size: 24px; font-weight: 800; text-align: center; }
 
 /* Built-in DigiKhata-style Amount Calculator */

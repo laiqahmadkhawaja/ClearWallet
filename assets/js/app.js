@@ -966,11 +966,19 @@ function attachAmountCalculators() {
             const show = force !== undefined ? force : pad.classList.contains('hidden');
             pad.classList.toggle('hidden', !show);
             btn.classList.toggle('active', show);
-            if (show) inp.readOnly = true;
-            else inp.readOnly = false;
+            inp.readOnly = show;
+            inp.classList.toggle('calc-focused', show);
+            inp.focus();
+            if (!show) {
+                const len = inp.value.length;
+                try { inp.setSelectionRange(len, len); } catch (_) {}
+            }
         };
 
         btn.addEventListener('click', () => togglePad());
+        inp.addEventListener('click', () => {
+            if (!pad.classList.contains('hidden')) togglePad(false);
+        });
         inp.addEventListener('input', updatePreview);
         inp.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {
