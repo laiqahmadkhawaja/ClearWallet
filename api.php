@@ -524,7 +524,7 @@ try {
                 $conn->rollback();
                 throw $e;
             }
-            json_out(['ok' => true, 'out_uuid' => $u1, 'in_uuid' => $u2]);
+            json_out(['ok' => true, 'uuid' => $uuid]);
 
         case 'delete_transaction':
             $uuid = db_esc($conn, $input['uuid'] ?? '');
@@ -564,7 +564,7 @@ try {
                 $conn->query("INSERT INTO receivables (uuid, tenant_uuid, payer_name, source_uuid, party_uuid, expected_amount, received_amount, due_date, status, notes, created_at, updated_at, sync_status)
                               VALUES ('{$uuid}', '{$et}', '{$ep}', {$sourceUuid}, {$partyUuid}, {$expected}, 0, {$dueDate}, 'pending', '{$notes}', '{$now}', '{$now}', 'pending')");
             }
-            json_out(['ok' => true, 'out_uuid' => $u1, 'in_uuid' => $u2]);
+            json_out(['ok' => true, 'uuid' => $uuid]);
 
         case 'receive_payment':
             $recUuid = db_esc($conn, $input['receivable_uuid'] ?? '');
@@ -624,7 +624,7 @@ try {
                 $conn->query("INSERT INTO payables (uuid, tenant_uuid, payee_name, category_uuid, party_uuid, expected_amount, paid_amount, due_date, status, notes, created_at, updated_at, sync_status)
                               VALUES ('{$uuid}', '{$et}', '{$ep}', {$catUuid}, {$partyUuid}, {$expected}, 0, {$dueDate}, 'pending', '{$notes}', '{$now}', '{$now}', 'pending')");
             }
-            json_out(['ok' => true, 'out_uuid' => $u1, 'in_uuid' => $u2]);
+            json_out(['ok' => true, 'uuid' => $uuid]);
 
         case 'pay_payable':
             $payUuid = db_esc($conn, $input['payable_uuid'] ?? '');
@@ -826,7 +826,7 @@ try {
                 $conn->query("INSERT INTO parties (uuid, tenant_uuid, name, phone, party_type, notes, created_at, updated_at, sync_status)
                               VALUES ('{$uuid}', '{$et}', '{$en}', '{$phone}', '{$pType}', '{$notes}', '{$now}', '{$now}', 'pending')");
             }
-            json_out(['ok' => true, 'out_uuid' => $u1, 'in_uuid' => $u2]);
+            json_out(['ok' => true, 'uuid' => $uuid]);
 
         case 'delete_party':
             $uuid = db_esc($conn, $input['uuid'] ?? '');
@@ -967,7 +967,7 @@ try {
                     process_recurring_rules($conn, true, $uuid, $tenant);
                 }
             }
-            json_out(['ok' => true, 'out_uuid' => $u1, 'in_uuid' => $u2]);
+            json_out(['ok' => true, 'uuid' => $uuid]);
 
         case 'delete_recurring_rule':
             $uuid = db_esc($conn, $input['uuid'] ?? '');
@@ -1028,7 +1028,7 @@ try {
                     $conn->query("INSERT INTO expense_categories (uuid, tenant_uuid, name, icon, color, monthly_budget, updated_at, sync_status) VALUES ('{$uuid}', '{$et}', '{$en}', 'tag', '{$color}', {$budget}, '{$now}', 'pending')");
                 }
             }
-            json_out(['ok' => true, 'out_uuid' => $u1, 'in_uuid' => $u2]);
+            json_out(['ok' => true, 'uuid' => $uuid]);
 
         case 'save_settings':
             $allowedKeys = ['app_title', 'currency_symbol', 'language', 'pin_hash', 'biometric_enabled', 'cloud_sync_url', 'cloud_sync_token'];
