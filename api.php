@@ -714,14 +714,14 @@ try {
             $from = $_GET['from_date'] ?? ($input['from_date'] ?? date('Y-m-01'));
             $to   = $_GET['to_date']   ?? ($input['to_date']   ?? date('Y-m-t'));
             $ef = db_esc($conn, $from);
-            $et = db_esc($conn, $to);
+            $eTo = db_esc($conn, $to);
 
             $incomeBySource = fetch_all_assoc($conn->query("
                 SELECT COALESCE(s.name, 'Uncategorized') AS name, COALESCE(s.source_type, 'other') AS source_type,
                        COALESCE(s.color, '#134632') AS color, SUM(t.amount) AS total, COUNT(*) AS tx_count
                 FROM transactions t
                 LEFT JOIN income_sources s ON t.source_uuid = s.uuid AND s.tenant_uuid='{$et}'
-                WHERE t.tenant_uuid='{$et}' AND t.deleted_at IS NULL AND t.tx_type = 'income' AND t.tx_date >= '{$ef}' AND t.tx_date <= '{$et}'
+                WHERE t.tenant_uuid='{$et}' AND t.deleted_at IS NULL AND t.tx_type = 'income' AND t.tx_date >= '{$ef}' AND t.tx_date <= '{$eTo}'
                 GROUP BY t.source_uuid, s.name, s.source_type, s.color
                 ORDER BY total DESC
             "));
@@ -731,9 +731,54 @@ try {
                        COALESCE(c.monthly_budget, 0) AS monthly_budget, SUM(t.amount) AS total, COUNT(*) AS tx_count
                 FROM transactions t
                 LEFT JOIN expense_categories c ON t.category_uuid = c.uuid AND c.tenant_uuid='{$et}'
-                WHERE t.tenant_uuid='{$et}' AND t.deleted_at IS NULL AND t.tx_type = 'expense' AND t.tx_date >= '{$ef}' AND t.tx_date <= '{$et}'
+                WHERE t.tenant_uuid='{$et}' AND t.deleted_at IS NULL AND t.tx_type = 'expense' AND t.tx_date >= '{$ef}' AND t.tx_date <= '{$eTo}'
                 GROUP BY t.category_uuid, c.name, c.color, c.monthly_budget
                 ORDER BY total DESC
+            "));
+
+            $walletSummary = fetch_all_assoc($conn->query("
+                SELECT w.name, w.wallet_type,
+                       COALESCE(SUM(CASE WHEN t.tx_type='income' THEN t.amount ELSE 0 END), 0) AS total_in,
+                       COALESCE(SUM(CASE WHEN t.tx_type='expense' THEN t.amount ELSE 0 END), 0) AS total_out
+                FROM wallets w
+                LEFT JOIN transactions t ON t.wallet_uuid = w.uuid AND t.tenant_uuid='{$et}' AND t.deleted_at IS NULL AND t.tx_date >= '{$ef}' AND t.tx_date <= '{$eTo}'
+                WHERE w.tenant_uuid='{$et}' AND w.deleted_at IS NULL
+                GROUP BY w.uuid, w.name, w.wallet_type
+                ORDER BY w.is_default DESC, w.id ASC
+            "));
+
+            $partySummary = fetch_all_assoc($conn->query("
+                SELECT p.name, p.party_type,
+                       COALESCE(SUM(CASE WHEN t.tx_type='income' THEN t.amount ELSE 0 END), 0) AS total_in,
+                       COALESCE(SUM(CASE WHEN t.tx_type='expense' THEN t.amount ELSE 0 END), 0) AS total_out,
+                       COUNT(t.id) AS tx_count
+                FROM transactions t
+                INNER JOIN parties p ON t.party_uuid = p.uuid AND p.tenant_uuid='{$et}' AND p.deleted_at IS NULL
+                WHERE t.tenant_uuid='{$et}' AND t.deleted_at IS NULL AND t.tx_date >= '{$ef}' AND t.tx_date <= '{$eTo}'
+                GROUP BY p.uuid, p.name, p.party_type
+                ORDER BY (total_in + total_out) DESC
+                LIMIT 10
+            "));
+
+            $topExpenses = fetch_all_assoc($conn->query("
+                SELECT t.amount, t.tx_date, t.notes, COALESCE(c.name, 'Uncategorized') AS category_name, COALESCE(w.name, '') AS wallet_name
+                FROM transactions t
+                LEFT JOIN expense_categories c ON t.category_uuid = c.uuid AND c.tenant_uuid='{$et}'
+                LEFT JOIN wallets w ON t.wallet_uuid = w.uuid AND w.tenant_uuid='{$et}'
+                WHERE t.tenant_uuid='{$et}' AND t.deleted_at IS NULL AND t.tx_type = 'expense' AND t.tx_date >= '{$ef}' AND t.tx_date <= '{$eTo}'
+                ORDER BY t.amount DESC
+                LIMIT 5
+            "));
+
+            $sixMonthsAgo = date('Y-m-01', strtotime('-5 months'));
+            $trendRows = fetch_all_assoc($conn->query("
+                SELECT SUBSTR(t.tx_date, 1, 7) AS ym,
+                       COALESCE(SUM(CASE WHEN t.tx_type='income' THEN t.amount ELSE 0 END), 0) AS total_in,
+                       COALESCE(SUM(CASE WHEN t.tx_type='expense' THEN t.amount ELSE 0 END), 0) AS total_out
+                FROM transactions t
+                WHERE t.tenant_uuid='{$et}' AND t.deleted_at IS NULL AND t.tx_date >= '{$sixMonthsAgo}'
+                GROUP BY SUBSTR(t.tx_date, 1, 7)
+                ORDER BY ym ASC
             "));
 
             $recRow = $conn->query("
@@ -754,6 +799,10 @@ try {
                 'to_date' => $to,
                 'income_by_source' => $incomeBySource,
                 'expense_by_category' => $expenseByCategory,
+                'wallet_summary' => $walletSummary,
+                'party_summary' => $partySummary,
+                'top_expenses' => $topExpenses,
+                'monthly_trend' => $trendRows,
                 'receivables_summary' => [
                     'expected' => round((float)($recRow['total_expected'] ?? 0), 2),
                     'received' => round((float)($recRow['total_received'] ?? 0), 2),

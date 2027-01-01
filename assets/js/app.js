@@ -619,13 +619,41 @@ function renderReceivables() {
 }
 
 /* 4. REPORTS */
+function setReportPreset(preset) {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (preset === 'this_month') {
+        state.reportRange = { from: iso(new Date(y, m, 1)), to: iso(new Date(y, m + 1, 0)) };
+    } else if (preset === 'last_month') {
+        state.reportRange = { from: iso(new Date(y, m - 1, 1)), to: iso(new Date(y, m, 0)) };
+    } else if (preset === '3_months') {
+        state.reportRange = { from: iso(new Date(y, m - 2, 1)), to: iso(new Date(y, m + 1, 0)) };
+    } else if (preset === 'this_year') {
+        state.reportRange = { from: `${y}-01-01`, to: `${y}-12-31` };
+    } else if (preset === 'all') {
+        state.reportRange = { from: '2020-01-01', to: iso(new Date(y + 1, 11, 31)) };
+    }
+    state.reportPreset = preset;
+    renderReports();
+}
+
 async function renderReports() {
     const r = state.reportRange;
+    const p = state.reportPreset || 'this_month';
     const view = document.getElementById('app-view');
     view.innerHTML = `
+        <div class="pill-row">
+            <button class="cat-pill ${p === 'this_month' ? 'active' : ''}" onclick="setReportPreset('this_month')">This Month</button>
+            <button class="cat-pill ${p === 'last_month' ? 'active' : ''}" onclick="setReportPreset('last_month')">Last Month</button>
+            <button class="cat-pill ${p === '3_months' ? 'active' : ''}" onclick="setReportPreset('3_months')">3 Months</button>
+            <button class="cat-pill ${p === 'this_year' ? 'active' : ''}" onclick="setReportPreset('this_year')">This Year</button>
+            <button class="cat-pill ${p === 'all' ? 'active' : ''}" onclick="setReportPreset('all')">All Time</button>
+        </div>
         <div class="btn-row-2" style="margin-bottom:10px;">
-            <input type="date" class="form-control" value="${esc(r.from)}" onchange="state.reportRange.from=this.value;renderReports()">
-            <input type="date" class="form-control" value="${esc(r.to)}" onchange="state.reportRange.to=this.value;renderReports()">
+            <input type="date" class="form-control" value="${esc(r.from)}" onchange="state.reportPreset='custom';state.reportRange.from=this.value;renderReports()">
+            <input type="date" class="form-control" value="${esc(r.to)}" onchange="state.reportPreset='custom';state.reportRange.to=this.value;renderReports()">
         </div>
         <div id="reports-content" class="list-stack">${skeletonListHtml(3)}</div>
     `;
@@ -636,16 +664,58 @@ async function renderReports() {
         const expTotal = rep.expense_by_category.reduce((a, b) => a + Number(b.total), 0);
         const salaryTotal = rep.income_by_source.filter(x => x.source_type === 'salary').reduce((a, b) => a + Number(b.total), 0);
         const otherTotal = incTotal - salaryTotal;
+        const netTotal = incTotal - expTotal;
+        const savingsRate = incTotal > 0 ? Math.round((netTotal / incTotal) * 100) : 0;
+        const dayDiff = Math.max(1, Math.round((new Date(rep.to_date) - new Date(rep.from_date)) / 86400000) + 1);
+        const avgDailyExp = expTotal / dayDiff;
+        const trend = rep.monthly_trend || [];
+        const maxTrend = Math.max(1, ...trend.map(t => Math.max(Number(t.total_in), Number(t.total_out))));
+        const wallets = rep.wallet_summary || [];
+        const parties = rep.party_summary || [];
+        const topExp = rep.top_expenses || [];
 
         document.getElementById('reports-content').innerHTML = `
             <div class="hero-card" style="margin-bottom:14px;">
-                <div class="hero-label">Period Summary (${esc(rep.from_date)} to ${esc(rep.to_date)})</div>
-                <div class="hero-amount">${fmtMoney(incTotal - expTotal)}</div>
+                <div class="hero-label">Net Cashflow (${esc(rep.from_date)} to ${esc(rep.to_date)})</div>
+                <div class="hero-amount">${fmtMoney(netTotal)}</div>
                 <div class="hero-chips">
-                    <div class="hero-chip"><span>Total Income</span><strong>${fmtMoney(incTotal)}</strong></div>
-                    <div class="hero-chip"><span>Total Expense</span><strong>${fmtMoney(expTotal)}</strong></div>
+                    <div class="hero-chip">
+                        <span>Total Income</span>
+                        <strong>${fmtMoney(incTotal)}</strong>
+                        <span style="font-size:10px;opacity:.85;margin-top:2px;">Savings Rate: ${savingsRate}%</span>
+                    </div>
+                    <div class="hero-chip">
+                        <span>Total Expense</span>
+                        <strong>${fmtMoney(expTotal)}</strong>
+                        <span style="font-size:10px;opacity:.85;margin-top:2px;">Avg/day: ${fmtMoney(avgDailyExp)}</span>
+                    </div>
                 </div>
             </div>
+
+            ${trend.length ? `
+                <div class="section-head"><h3>6-Month Cashflow Trend</h3></div>
+                <div class="list-stack">
+                    ${trend.map(m => {
+                        const inW = Math.round((Number(m.total_in) / maxTrend) * 100);
+                        const outW = Math.round((Number(m.total_out) / maxTrend) * 100);
+                        const mNet = Number(m.total_in) - Number(m.total_out);
+                        return `
+                            <div class="list-card" style="flex-direction:column;align-items:stretch;">
+                                <div style="display:flex;justify-content:space-between;font-size:13px;">
+                                    <strong>${esc(m.ym)}</strong>
+                                    <span class="${mNet >= 0 ? 'amt-green' : 'amt-red'}">${mNet >= 0 ? '+' : ''}${fmtMoney(mNet)}</span>
+                                </div>
+                                <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--text-muted);margin-top:3px;">
+                                    <span>In: ${fmtMoney(m.total_in)}</span>
+                                    <span>Out: ${fmtMoney(m.total_out)}</span>
+                                </div>
+                                <div class="prog-track" style="height:5px;margin-top:5px;"><div class="prog-fill" style="width:${inW}%;background:var(--green-primary);"></div></div>
+                                <div class="prog-track" style="height:5px;margin-top:3px;"><div class="prog-fill" style="width:${outW}%;background:var(--red);"></div></div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            ` : ''}
 
             <div class="section-head"><h3>Income by Source (Salary vs Other)</h3></div>
             <div class="list-card" style="margin-bottom:8px;">
@@ -671,17 +741,68 @@ async function renderReports() {
             <div class="list-stack">
                 ${rep.expense_by_category.map(c => {
                     const pct = expTotal > 0 ? Math.round((Number(c.total) / expTotal) * 100) : 0;
+                    const budget = Number(c.monthly_budget || 0);
+                    const overBudget = budget > 0 && Number(c.total) > budget;
                     return `
                         <div class="list-card" style="flex-direction:column;align-items:stretch;">
                             <div style="display:flex;justify-content:space-between;">
                                 <strong>${esc(c.name)} (${c.tx_count})</strong>
                                 <span class="amt-red">${fmtMoney(c.total)} (${pct}%)</span>
                             </div>
+                            ${budget > 0 ? `<div class="lc-sub" style="color:${overBudget ? 'var(--red)' : 'var(--text-muted)'};">${overBudget ? 'Over budget!' : 'Budget'}: ${fmtMoney(c.total)} / ${fmtMoney(budget)}</div>` : ''}
                             <div class="prog-track"><div class="prog-fill" style="width:${pct}%;background:${esc(c.color)}"></div></div>
                         </div>
                     `;
                 }).join('') || '<div class="list-card"><div class="lc-sub">No expenses in this period.</div></div>'}
             </div>
+
+            ${wallets.length ? `
+                <div class="section-head"><h3>Account / Wallet Flow</h3></div>
+                <div class="list-stack">
+                    ${wallets.map(w => {
+                        const wNet = Number(w.total_in) - Number(w.total_out);
+                        return `
+                            <div class="list-card">
+                                <div class="lc-main">
+                                    <div class="lc-title">${esc(w.name)}</div>
+                                    <div class="lc-sub">In: ${fmtMoney(w.total_in)} · Out: ${fmtMoney(w.total_out)}</div>
+                                </div>
+                                <div class="lc-right"><div class="${wNet >= 0 ? 'amt-green' : 'amt-red'}">${wNet >= 0 ? '+' : ''}${fmtMoney(wNet)}</div></div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            ` : ''}
+
+            ${topExp.length ? `
+                <div class="section-head"><h3>Top 5 Expenses</h3></div>
+                <div class="list-stack">
+                    ${topExp.map(e => `
+                        <div class="list-card">
+                            <div class="lc-main">
+                                <div class="lc-title">${esc(e.category_name)}</div>
+                                <div class="lc-sub">${esc(e.tx_date)}${e.wallet_name ? ' · ' + esc(e.wallet_name) : ''}${e.notes ? ' · ' + esc(e.notes) : ''}</div>
+                            </div>
+                            <div class="lc-right"><div class="amt-red">${fmtMoney(e.amount)}</div></div>
+                        </div>
+                    `).join('')}
+                </div>
+            ` : ''}
+
+            ${parties.length ? `
+                <div class="section-head"><h3>Top People / Parties</h3></div>
+                <div class="list-stack">
+                    ${parties.map(pt => `
+                        <div class="list-card">
+                            <div class="lc-main">
+                                <div class="lc-title">${esc(pt.name)} <span class="badge badge-other">${esc(pt.party_type)}</span></div>
+                                <div class="lc-sub">${pt.tx_count} entries · In: ${fmtMoney(pt.total_in)} · Out: ${fmtMoney(pt.total_out)}</div>
+                            </div>
+                            <div class="lc-right"><div class="${Number(pt.total_in) >= Number(pt.total_out) ? 'amt-green' : 'amt-red'}">${fmtMoney(Number(pt.total_in) - Number(pt.total_out))}</div></div>
+                        </div>
+                    `).join('')}
+                </div>
+            ` : ''}
 
             <div class="section-head"><h3>Due In &amp; Due Out (Udhar)</h3></div>
             <div class="list-card" style="margin-bottom:8px;">
