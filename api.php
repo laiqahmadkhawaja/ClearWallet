@@ -183,7 +183,7 @@ function process_recurring_rules($conn, bool $forceAllActive = false, ?string $o
     $et = db_esc($conn, $tenant);
     $where = ["tenant_uuid = '{$et}'", "deleted_at IS NULL", "is_active = 1", "(last_generated_ym IS NULL OR last_generated_ym = '' OR last_generated_ym < '{$ym}')"];
     if (!$forceAllActive) {
-        $where[] = "day_of_month <= {$todayDay}";
+        $where[] = "(day_of_month <= {$todayDay} OR (post_mode = 'pending' AND rule_type IN ('income', 'expense')))";
     }
     if ($onlyRuleUuid !== null && $onlyRuleUuid !== '') {
         $where[] = "uuid = '" . db_esc($conn, $onlyRuleUuid) . "'";
